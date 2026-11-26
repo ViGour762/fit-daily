@@ -203,6 +203,14 @@ test('ICS 结构完整：VCALENDAR / RRULE / VALARM', () => {
   });
 });
 
+test('ICS DTSTART 使用本地浮动时间且默认日标题正确', () => {
+  const ics = core.buildIcs({ weekdays: [1], time: '18:30', leadMinutes: 15, weeks: 2, startDate: '2026-11-02' });
+  assert.ok(/DTSTART:20261102T183000\r\n/.test(ics), 'DTSTART 应为本地时间 18:30:00：\n' + ics);
+  assert.ok(/DTSTAMP:\d{8}T\d{6}Z\r\n/.test(ics), 'DTSTAMP 应为 UTC 时间');
+  assert.ok(ics.indexOf('训练日 1') !== -1, '缺省标题应为 训练日 1');
+  assert.strictEqual(ics.indexOf('训练日 01'), -1, '不应出现 训练日 01');
+});
+
 test('HTML 转义', () => {
   assert.strictEqual(core.escapeHtml('<b>"x"&</b>'), '&lt;b&gt;&quot;x&quot;&amp;&lt;/b&gt;');
 });

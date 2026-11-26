@@ -512,6 +512,11 @@
       'T' + pad(d.getUTCHours()) + pad(d.getUTCMinutes()) + pad(d.getUTCSeconds()) + 'Z';
   }
 
+  function icsLocal(d) {
+    return d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) +
+      'T' + pad(d.getHours()) + pad(d.getMinutes()) + pad(d.getSeconds());
+  }
+
   /**
    * 生成每周循环的训练日程 .ics
    * @param {object} opts { weekdays:[1,3,5], time:'18:30', leadMinutes:30, weeks:52, summary, description, startDate }
@@ -547,12 +552,12 @@
       first = addDays(first, diff);
       first.setHours(hour, minute, 0, 0);
 
-      var title = dayTitles[index] || ('训练日 ' + index + 1);
+      var title = dayTitles[index] || ('训练日 ' + (index + 1));
       lines.push(
         'BEGIN:VEVENT',
         'UID:fitdaily-' + wd + '-' + (isoDate(start).replace(/-/g, '')) + '@local',
         'DTSTAMP:' + icsStamp(new Date()),
-        'DTSTART:' + icsStamp(toUtcApprox(first)),
+        'DTSTART:' + icsLocal(first),
         'DURATION:PT75M',
         'RRULE:FREQ=WEEKLY;COUNT=' + weeks,
         'SUMMARY:' + icsEscape((opts.summaryPrefix || 'FitDaily 训练 · ') + title),
@@ -568,12 +573,6 @@
 
     lines.push('END:VCALENDAR');
     return lines.map(icsFold).join('\r\n') + '\r\n';
-  }
-
-  /** 把本地时间近似转为 UTC（中国区固定 +8，避免依赖运行时区信息） */
-  function toUtcApprox(localDate) {
-    var ms = localDate.getTime() - localDate.getTimezoneOffset() * 60000;
-    return new Date(ms);
   }
 
   /* ------------------------------------------------------------------ *
@@ -604,7 +603,7 @@
   }
 
   var core = {
-    version: '1.2.0',
+    version: '1.3.1',
     ACTIVITY: ACTIVITY,
     GOALS: GOALS,
     EXPERIENCE: EXPERIENCE,

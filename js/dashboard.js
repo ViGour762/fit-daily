@@ -176,6 +176,10 @@
       '</svg>';
   }
 
+  function fmtW(kg) {
+    return util().unitWeight ? util().unitWeight(kg) : (num(kg, 1) + ' kg');
+  }
+
   function weightCard() {
     var st = state();
     var list = (st.weights || []).slice().sort(function (a, b) { return a.date < b.date ? -1 : 1; }).slice(-10);
@@ -185,12 +189,14 @@
     var badge;
     if (last !== null && target) {
       var gap = last - target;
-      badge = gap > 0 ? '距目标 ' + num(gap, 1) + ' kg' : '已达成目标';
+      var goalKey = st.profile && st.profile.goal;
+      var reached = Math.abs(gap) < 0.05 || (goalKey === 'cut' && gap <= 0) || (goalKey === 'bulk' && gap >= 0);
+      badge = reached ? '已达成目标' : '距目标 ' + fmtW(Math.abs(gap));
     } else {
       badge = '记录体重';
     }
     var foot = last !== null
-      ? '最近 ' + num(last, 1) + ' kg' + (target ? ' · 目标 ' + num(target, 1) + ' kg' : '')
+      ? '最近 ' + fmtW(last) + (target ? ' · 目标 ' + fmtW(target) : '')
       : '记录第一次体重后显示趋势';
     return '' +
       '<div class="glass-card weight-card">' +
@@ -337,7 +343,7 @@
     }
     var target = st.targetWeight;
     title.textContent = plan.goal.label + ' · 每周 ' + st.profile.days + ' 练';
-    sub.textContent = num(st.profile.weight, 1) + ' kg' + (target ? ' · 目标 ' + num(target, 1) + ' kg' : ' · 未设目标');
+    sub.textContent = fmtW(st.profile.weight) + (target ? ' · 目标 ' + fmtW(target) : ' · 未设目标');
   }
 
   function renderTopMeta() {

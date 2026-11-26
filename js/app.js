@@ -12,15 +12,16 @@
   var STORAGE_KEY = 'fitdaily-state';
   var THEME_KEY = 'fitdaily-theme';
   var FONT_KEY = 'fitdaily-font';
-  var APP_VERSION = '1.3.0';
+  var APP_VERSION = '1.3.1';
 
-  var VIEWS = ['home', 'training', 'diet', 'weight', 'settings'];
+  var VIEWS = ['home', 'training', 'diet', 'weight', 'achievements', 'settings'];
 
   var VIEW_META = {
     home: { title: '概览', sub: '今天的状态与计划一眼看完' },
     training: { title: '训练计划', sub: '按分化安排动作，点「开始训练」进入沉浸模式' },
     diet: { title: '饮食方案', sub: '餐次搭配、食材计算与购物清单' },
     weight: { title: '体重追踪', sub: '记录体重体脂，看看趋势与目标差距' },
+    achievements: { title: '我的成就', sub: '看看你这一年的训练成果与解锁徽章' },
     settings: { title: '设置', sub: '主题、单位、提醒与数据导出' }
   };
 
@@ -707,6 +708,28 @@
     if (formUnit) formUnit.textContent = wu === 'jin' ? '（斤）' : '（kg）';
     var targetLabel = $('#targetWeightLabel');
     if (targetLabel) targetLabel.textContent = wu === 'jin' ? '目标体重（斤）' : '目标体重（kg）';
+
+    var weightInput = $('#weight');
+    if (weightInput) {
+      weightInput.min = wu === 'jin' ? '60' : '30';
+      weightInput.max = wu === 'jin' ? '400' : '200';
+    }
+    var weightKgInput = $('#weightKg');
+    if (weightKgInput) {
+      weightKgInput.min = wu === 'jin' ? '40' : '20';
+      weightKgInput.max = wu === 'jin' ? '500' : '250';
+    }
+    var targetWeightInput = $('#targetWeight');
+    if (targetWeightInput) {
+      targetWeightInput.min = wu === 'jin' ? '60' : '30';
+      targetWeightInput.max = wu === 'jin' ? '500' : '250';
+    }
+    var heightInput = $('#height');
+    if (heightInput) {
+      heightInput.min = hu === 'ft' ? '4' : '120';
+      heightInput.max = hu === 'ft' ? '7.6' : '230';
+      heightInput.step = hu === 'ft' ? '0.01' : '1';
+    }
   }
 
   /** 仅当「每周训练天数 = 4」时显示分化方式选择 */
@@ -731,6 +754,12 @@
     if (!isFinite(state.profile.height) || !isFinite(state.profile.weight)) {
       toast('请填写有效的身高和体重', true);
       return;
+    }
+    if (!state.schedule || !Array.isArray(state.schedule.weekdays) || state.schedule.weekdays.length !== state.profile.days) {
+      if (!state.schedule || typeof state.schedule !== 'object') {
+        state.schedule = { weekdays: [], time: '18:30', lead: 30 };
+      }
+      state.schedule.weekdays = (core.DEFAULT_WEEKDAYS[state.profile.days] || [1, 3, 5]).slice();
     }
     state.adjust = null;
     recalc({ resetEdits: true });
@@ -812,6 +841,7 @@
     if (view === 'training' && FP.training && FP.training.render) FP.training.render();
     if (view === 'diet' && FP.diet && FP.diet.render) FP.diet.render();
     if (view === 'weight' && FP.weight && FP.weight.render) FP.weight.render();
+    if (view === 'achievements' && FP.achievements && FP.achievements.render) FP.achievements.render();
     if (view === 'settings' && FP.settings && FP.settings.render) FP.settings.render();
   }
 
@@ -851,9 +881,18 @@
       sexSeg.addEventListener('click', function (e) {
         var btn = e.target.closest('.seg-btn');
         if (!btn) return;
-        state.profile.sex = btn.dataset.value;
+        var nextSex = btn.dataset.value === 'female' ? 'female' : 'male';
+        if (state.profile.sex === nextSex) return;
+        state.profile.sex = nextSex;
         setSegmented(sexSeg, state.profile.sex);
-        save();
+        if (state.generatedAt) {
+          recalc();
+          save();
+          renderAll();
+          toast('计划已按新参数更新');
+        } else {
+          save();
+        }
       });
     }
 
@@ -881,6 +920,9 @@
       node.addEventListener('change', function () {
         if (!state.generatedAt) return;
         readForm();
+        if (sel === '#days' && state.schedule && Array.isArray(state.schedule.weekdays) && state.schedule.weekdays.length !== state.profile.days) {
+          state.schedule.weekdays = (core.DEFAULT_WEEKDAYS[state.profile.days] || [1, 3, 5]).slice();
+        }
         recalc();
         save();
         renderAll();
@@ -896,6 +938,7 @@
         recalc();
         save();
         renderHome();
+        if (FP.dashboard && FP.dashboard.render) FP.dashboard.render();
         if (state.ui.view === 'diet' && FP.diet) FP.diet.render();
       };
       slider.addEventListener('input', onSlide);
@@ -906,14 +949,6 @@
     ['#themeBtn', '#heroThemeBtn'].forEach(function (sel) {
       var btn = $(sel);
       if (btn) btn.addEventListener('click', toggleTheme);
-    });
-
-    // 键盘：Esc 关闭浮层由各模块处理
-    doc.addEventListener('keydown', function (e) {
-      if (e.key !== 'Escape') return;
-      $$('.overlay').forEach(function (ov) {
-        if (!ov.hidden && ov.id === 'editOverlay') ov.hidden = true;
-      });
     });
   }
 
@@ -931,7 +966,7 @@
   }
 
   function initModules() {
-    ['training', 'diet', 'weight', 'settings', 'dashboard'].forEach(function (name) {
+    ['training', 'diet', 'weight', 'achievements', 'settings', 'dashboard'].forEach(function (name) {
       var mod = FP[name];
       if (mod && typeof mod.init === 'function') {
         try { mod.init(); } catch (err) { console.error('[FitDaily] 模块初始化失败：' + name, err); }

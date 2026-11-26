@@ -1,6 +1,6 @@
 @charset "UTF-8";
 /* ============================================================
-   FitPlan 本地版 · shell.css
+   FitDaily 本地版 · shell.css
    ------------------------------------------------------------
    负责：设计令牌 / reset / 渐变光斑背景 / 侧边栏 / 顶栏 /
         底部浮岛导航 / 容器与页脚 / 通用组件 / 首页仪表盘 /
@@ -430,34 +430,33 @@ textarea:focus-visible {
 .blob {
   position: absolute;
   display: block;
-  width: clamp(20rem, 46vw, 38rem);
-  height: clamp(20rem, 46vw, 38rem);
+  width: clamp(26rem, 56vw, 46rem);
+  height: clamp(26rem, 56vw, 46rem);
   border-radius: 50%;
   opacity: var(--blob-opacity);
-  filter: blur(80px);
   will-change: transform;
   animation: blob-float 24s ease-in-out infinite alternate;
 }
 
 .blob-a {
-  top: -10rem;
-  left: -8rem;
-  background: radial-gradient(circle at 38% 38%, var(--blob-a) 0%, transparent 68%);
+  top: -12rem;
+  left: -10rem;
+  background: radial-gradient(circle at 40% 40%, var(--blob-a) 0%, transparent 66%);
   animation-duration: 26s;
 }
 
 .blob-b {
-  top: 22%;
-  right: -12rem;
-  background: radial-gradient(circle at 60% 40%, var(--blob-b) 0%, transparent 70%);
+  top: 18%;
+  right: -14rem;
+  background: radial-gradient(circle at 58% 42%, var(--blob-b) 0%, transparent 66%);
   animation-duration: 21s;
   animation-delay: -6s;
 }
 
 .blob-c {
-  bottom: -14rem;
-  left: 28%;
-  background: radial-gradient(circle at 50% 55%, var(--blob-c) 0%, transparent 70%);
+  bottom: -16rem;
+  left: 24%;
+  background: radial-gradient(circle at 50% 54%, var(--blob-c) 0%, transparent 66%);
   animation-duration: 30s;
   animation-delay: -12s;
 }
@@ -1891,11 +1890,10 @@ html[data-theme="dark"] .dash-hero {
   position: absolute;
   top: -5rem;
   right: -4rem;
-  width: 14rem;
-  height: 14rem;
+  width: 18rem;
+  height: 18rem;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(129, 140, 248, 0.55), transparent 70%);
-  filter: blur(26px);
+  background: radial-gradient(circle, rgba(129, 140, 248, 0.36) 0%, rgba(129, 140, 248, 0.12) 45%, transparent 72%);
   pointer-events: none;
 }
 
@@ -2468,10 +2466,6 @@ html[data-theme="dark"] .dash-streak {
 @media (max-width: 47.99rem) {
   :root {
     --blur: 14px;
-  }
-
-  .blob {
-    filter: blur(64px);
   }
 }
 

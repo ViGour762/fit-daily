@@ -1,6 +1,6 @@
 # 前端接口契约（FP API）
 
-所有脚本按 `index.html` 中顺序加载：`data.js → nutrition.js → core.js → training.js → diet.js → weight.js → settings.js → dashboard.js → app.js`。
+所有脚本按 `index.html` 中顺序加载：`data.js → nutrition.js → core.js → training.js → diet.js → weight.js → settings.js → dashboard.js → achievements.js → app.js`（均使用 `defer` 按序执行）。
 除 `app.js` 外，各文件只允许**定义**对象，不允许在加载时直接操作 DOM；`app.js` 在 `DOMContentLoaded` 后按顺序调用各模块的 `init()` 与 `render()`。
 
 ## 1. 全局对象
@@ -15,9 +15,10 @@
 | `FP.plan()` | `js/app.js` | 当前营养方案（`calcNutrition` 结果）或 `null` |
 | `FP.program()` | `js/app.js` | 当前训练计划（已合并用户编辑），结构见 §4 |
 | `FP.renderAll()` | `js/app.js` | 重绘首页 + 所有视图 |
-| `FP.go(view)` | `js/app.js` | 切换视图（`home/training/diet/weight/settings`） |
+| `FP.go(view)` | `js/app.js` | 切换视图（`home/training/diet/weight/achievements/settings`） |
 | `FP.toast(msg, isError)` | `js/app.js` | 底部轻提示，2.6s 自动消失 |
 | `FP.dashboard` | `js/dashboard.js` | 首页仪表盘渲染模块 `{ init, render }` |
+| `FP.achievements` | `js/achievements.js` | 年度成就墙渲染模块 `{ init, render, ANNUAL_GOAL, BADGES }` |
 | `FP.util` | `js/app.js` | 工具函数集合（见 §3） |
 
 ## 2. 状态结构（localStorage 键 `fitdaily-state`，JSON）
@@ -111,9 +112,10 @@ FP.util.askNotify() -> Promise<Permission>
 | `FP.training` | `js/training.js` | `#trainingContent`、`#calendarContent` | 训练计划卡、肌群覆盖、一键降容、训练日折叠、编辑浮层（`#editOverlay`）、沉浸式训练（`#sessionOverlay`）、组间计时器（`#timerOverlay`）、训练日历、日程与提醒、导出 .ics |
 | `FP.diet` | `js/diet.js` | `#dietContent`、`#foodsContent` | 每日饮食安排（餐次卡 + 蛋白质来源切换）、一周购物清单（复制）、食物营养表、食材计算器、自定义食材 |
 | `FP.weight` | `js/weight.js` | `#weightChart`、`#weightList`、`#weightTip`、`#volumeChart`、`#sessionList`，并绑定 `#weightForm`、`#saveTargetBtn` | 体重记录、目标线、体重曲线、训练容量曲线、记录列表 |
+| `FP.achievements` | `js/achievements.js` | `#achievementProgressText`、`#achievementGrid` | 年度训练成就进度与 9 枚徽章解锁墙（按当年训练次数统计） |
 | `FP.settings` | `js/settings.js` | 设置页控件、`#refsList`、状态文案 | 主题、字号、单位、饮水提醒、PDF/CSV/ICS 导出、JSON 备份导入导出、清空数据 |
 
-## 6. 样式与类名约定（CSS 由 `css/styles.css` 统一提供）
+## 6. 样式与类名约定（CSS 由 `css/shell.css` 与 `css/views.css` 统一提供）
 
 渲染层请复用以下既有类名，避免自定义内联样式：
 `.panel .panel-title .stack .form-row .field .field-label .segmented .seg-btn .btn .btn-primary .btn-ghost .btn-danger .btn-lg .stat-grid .stat .stat-value .stat-label .stat-hint .macro-bar .macro-seg .deficit-control .quick-links .table-wrap table .day-card .day-head .day-body .exercise-row .demo-img .badge .pill .empty .chart-wrap .weight-list .session-list .calendar-grid .cal-cell .is-today .is-training .other-month .notify-status .setting-row .setting-label .setting-actions .toast .overlay .overlay-card .overlay-close`

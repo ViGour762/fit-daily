@@ -42,7 +42,9 @@
     reminderTimer: null,   // 每 30s 的提醒检查 interval
     notifyEnabled: false,
     lastNotifyKey: '',
-    audio: null
+    audio: null,
+    wakeLock: null,
+    lastFocus: null
   };
 
   /* ------------------------------------------------------------------ *
@@ -607,19 +609,22 @@
       row.forEach(function (cell) {
         var info = cell.inMonth ? titles[cell.weekday] : null;
         var isTraining = !!info;
-        var checked = !!(isTraining && checkins[cell.date]);
+        var saved = cell.inMonth ? checkins[cell.date] : null;
+        var checked = !!saved;
         var cls = 'cal-cell';
         if (!cell.inMonth) cls += ' other-month';
         if (cell.date === today) cls += ' is-today';
         if (isTraining) cls += ' is-training';
         if (checked) cls += ' checked';
         var inner = '<span class="cal-date">' + cell.day + '</span>';
-        if (isTraining) inner += '<span class="cal-workout">' + esc(info.title) + '</span>';
+        var displayTitle = isTraining ? info.title : (typeof saved === 'string' && saved ? saved : '');
+        if (displayTitle) inner += '<span class="cal-workout">' + esc(displayTitle) + '</span>';
         if (checked) inner += '<span class="cal-check">✓</span>';
-        if (isTraining) {
-          var label = cell.date + ' · ' + info.title + (checked ? '，已打卡，点击取消' : '，训练日，点击打卡');
+        if (cell.inMonth) {
+          var actionTitle = isTraining ? info.title : '自主训练';
+          var label = cell.date + ' · ' + (displayTitle || '休息日') + (checked ? '，已打卡，点击取消' : '，点击打卡');
           html += '<button type="button" ' + clsAttr(cls) + ' data-act="checkin" data-date="' + esc(cell.date) +
-            '" data-title="' + esc(info.title) + '" aria-pressed="' + (checked ? 'true' : 'false') +
+            '" data-title="' + esc(actionTitle) + '" aria-pressed="' + (checked ? 'true' : 'false') +
             '" aria-label="' + esc(label) + '">' + inner + '</button>';
         } else {
           html += '<div ' + clsAttr(cls) + ' role="gridcell">' + inner + '</div>';
@@ -782,8 +787,7 @@
     var tip = getEl('editTip');
     if (tip) tip.value = ex.tip || '';
     text(getEl('editTitle'), '编辑动作 · Day ' + (found.dayIndex + 1) + ' ' + found.day.title);
-    overlay.hidden = false;
-    lockScroll();
+    showOverlay(overlay);
     if (muscle && muscle.focus) { try { muscle.focus(); muscle.select(); } catch (e) { /* 忽略 */ } }
   }
 
@@ -864,13 +868,12 @@
 
   function closeEdit() {
     var overlay = getEl('editOverlay');
-    if (overlay) overlay.hidden = true;
+    if (overlay) hideOverlay(overlay);
     S.editSlot = null;
-    unlockScroll();
   }
 
   /* ------------------------------------------------------------------ *
-   * 浮层 / 滚动锁
+   * 浮层 / 滚动锁 / 焦点管理 / 防熄屏
    * ------------------------------------------------------------------ */
 
   function visibleOverlayCount() {
@@ -886,8 +889,21 @@
     if (!visibleOverlayCount()) doc.body.classList.remove('no-scroll');
   }
 
+  function focusablesIn(container) {
+    if (!container || typeof container.querySelectorAll !== 'function') return [];
+    var list = container.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])');
+    return Array.prototype.filter.call(list, function (el) {
+      if (!el || el.hidden) return false;
+      if (el.closest && el.closest('[hidden]')) return false;
+      return true;
+    });
+  }
+
   function showOverlay(node) {
     if (!node) return;
+    if (!visibleOverlayCount()) {
+      S.lastFocus = (doc && doc.activeElement) ? doc.activeElement : null;
+    }
     node.hidden = false;
     lockScroll();
   }
@@ -896,6 +912,46 @@
     if (!node) return;
     node.hidden = true;
     unlockScroll();
+    if (!visibleOverlayCount() && S.lastFocus && typeof S.lastFocus.focus === 'function') {
+      try { S.lastFocus.focus(); } catch (e) { /* 忽略 */ }
+      S.lastFocus = null;
+    }
+  }
+
+  function needWakeLock() {
+    return !!(S.session || (S.timer && S.timer.running));
+  }
+
+  function requestWakeLock() {
+    try {
+      if (!needWakeLock()) return;
+      var wl = root.navigator && root.navigator.wakeLock;
+      if (!wl || typeof wl.request !== 'function' || S.wakeLock) return;
+      wl.request('screen').then(function (sentinel) {
+        if (!needWakeLock()) {
+          try { if (sentinel && typeof sentinel.release === 'function') sentinel.release(); } catch (e) { /* 忽略 */ }
+          return;
+        }
+        S.wakeLock = sentinel;
+        if (sentinel && typeof sentinel.addEventListener === 'function') {
+          sentinel.addEventListener('release', function () {
+            if (S.wakeLock === sentinel) S.wakeLock = null;
+          });
+        }
+      }).catch(function () { /* 不支持或被拒绝时静默降级 */ });
+    } catch (e) { /* 忽略 */ }
+  }
+
+  function releaseWakeLockIfIdle() {
+    if (needWakeLock() || !S.wakeLock) return;
+    var sentinel = S.wakeLock;
+    S.wakeLock = null;
+    try {
+      if (typeof sentinel.release === 'function') {
+        var res = sentinel.release();
+        if (res && typeof res.catch === 'function') res.catch(function () {});
+      }
+    } catch (e) { /* 忽略 */ }
   }
 
   /* ------------------------------------------------------------------ *
@@ -919,8 +975,11 @@
       startedAt: Date.now()
     };
     showOverlay(getEl('sessionOverlay'));
+    requestWakeLock();
     ensureAudio();
     renderSession();
+    var doneBtn = getEl('sessionDoneBtn');
+    if (doneBtn && doneBtn.focus) { try { doneBtn.focus(); } catch (e) { /* 忽略 */ } }
   }
 
   function setSessionImage(ex) {
@@ -954,10 +1013,13 @@
     if (rest) rest.hidden = !s.resting;
     if (s.resting) text(getEl('sessionRestTime'), fmtClock(Math.max(0, Math.ceil((s.restEnd - Date.now()) / 1000))));
 
+    var totalDone = s.done.reduce(function (a, b) { return a + (b || 0); }, 0);
     var doneBtn = getEl('sessionDoneBtn');
     var skipBtn = getEl('sessionSkipBtn');
+    var undoBtn = getEl('sessionUndoBtn');
     if (doneBtn) doneBtn.hidden = !!s.resting;
     if (skipBtn) skipBtn.hidden = !s.resting;
+    if (undoBtn) undoBtn.hidden = totalDone <= 0;
     if (s.resting) ensureTicker();
     else stopTickerIfIdle();
   }
@@ -994,9 +1056,30 @@
     renderSession();
   }
 
+  function sessionUndo() {
+    var s = S.session;
+    if (!s) return;
+    s.resting = false;
+    if ((s.done[s.exIdx] || 0) > 0) {
+      s.done[s.exIdx] -= 1;
+      renderSession();
+      toast('已撤回上一组');
+      return;
+    }
+    for (var i = s.exIdx - 1; i >= 0; i--) {
+      if ((s.done[i] || 0) > 0) {
+        s.exIdx = i;
+        s.done[i] -= 1;
+        renderSession();
+        toast('已撤回上一组');
+        return;
+      }
+    }
+  }
+
   function finishSession(aborted) {
     var s = S.session;
-    if (!s) { hideOverlay(getEl('sessionOverlay')); return; }
+    if (!s) { hideOverlay(getEl('sessionOverlay')); releaseWakeLockIfIdle(); return; }
     var sets = [];
     var totalSets = 0;
     s.exercises.forEach(function (ex, i) {
@@ -1015,6 +1098,7 @@
     S.session = null;
     hideOverlay(getEl('sessionOverlay'));
     stopTickerIfIdle();
+    releaseWakeLockIfIdle();
 
     if (!sets.length) {
       toast(aborted ? '已结束训练，本次没有完成任何组' : '训练结束');
@@ -1052,12 +1136,13 @@
 
   function endSession(askConfirm) {
     var s = S.session;
-    if (!s) { hideOverlay(getEl('sessionOverlay')); return; }
+    if (!s) { hideOverlay(getEl('sessionOverlay')); releaseWakeLockIfIdle(); return; }
     var doneTotal = s.done.reduce(function (a, b) { return a + b; }, 0);
     if (!doneTotal) {
       S.session = null;
       hideOverlay(getEl('sessionOverlay'));
       stopTickerIfIdle();
+      releaseWakeLockIfIdle();
       toast('已结束训练');
       return;
     }
@@ -1102,16 +1187,20 @@
     updateTimerDisplay();
     showOverlay(timerNode('timerOverlay'));
     ensureAudio();
+    var toggle = timerNode('timerToggle');
+    if (toggle && toggle.focus) { try { toggle.focus(); } catch (e) { /* 忽略 */ } }
   }
 
   function toggleTimer() {
     if (S.timer.running) {
       S.timer.remaining = Math.max(0, Math.ceil((S.timer.endAt - Date.now()) / 1000));
       S.timer.running = false;
+      releaseWakeLockIfIdle();
     } else {
       if (S.timer.remaining <= 0) S.timer.remaining = S.timer.total;
       S.timer.endAt = Date.now() + S.timer.remaining * 1000;
       S.timer.running = true;
+      requestWakeLock();
       ensureAudio();
     }
     updateTimerDisplay();
@@ -1125,6 +1214,7 @@
     S.timer.endAt = 0;
     updateTimerDisplay();
     stopTickerIfIdle();
+    releaseWakeLockIfIdle();
   }
 
   function setTimerPreset(sec) {
@@ -1136,12 +1226,14 @@
     syncPresetActive(v);
     updateTimerDisplay();
     stopTickerIfIdle();
+    releaseWakeLockIfIdle();
   }
 
   function closeTimer() {
     S.timer.running = false;
     hideOverlay(timerNode('timerOverlay'));
     stopTickerIfIdle();
+    releaseWakeLockIfIdle();
   }
 
   /* ------------------------------------------------------------------ *
@@ -1169,6 +1261,7 @@
         S.timer.running = false;
         S.timer.remaining = 0;
         updateTimerDisplay();
+        releaseWakeLockIfIdle();
         beep();
         toast('休息结束，开始下一组');
       } else {
@@ -1253,7 +1346,7 @@
       toast('已打卡：' + (title || '训练'));
     }
     save();
-    renderCalendarOnly();
+    renderAll();
   }
 
   function toggleWeekday(wd) {
@@ -1510,6 +1603,8 @@
       if (done) done.addEventListener('click', sessionDone);
       var skip = getEl('sessionSkipBtn');
       if (skip) skip.addEventListener('click', sessionSkip);
+      var undo = getEl('sessionUndoBtn');
+      if (undo) undo.addEventListener('click', sessionUndo);
       var end = getEl('sessionEndBtn');
       if (end) end.addEventListener('click', function () { endSession(true); });
       var close = getEl('sessionClose');
@@ -1540,6 +1635,26 @@
 
   function bindKeyboard() {
     doc.addEventListener('keydown', function (e) {
+      if (e.key === 'Tab') {
+        var overlays = doc.querySelectorAll ? Array.prototype.slice.call(doc.querySelectorAll('.overlay:not([hidden])')) : [];
+        if (!overlays.length) return;
+        var top = overlays[overlays.length - 1];
+        var items = focusablesIn(top);
+        if (!items.length) return;
+        var first = items[0];
+        var last = items[items.length - 1];
+        var active = doc.activeElement || null;
+        if (e.shiftKey) {
+          if (!active || active === first || (top.contains && !top.contains(active))) {
+            if (e.preventDefault) e.preventDefault();
+            if (last && last.focus) last.focus();
+          }
+        } else if (active === last || (top.contains && !top.contains(active))) {
+          if (e.preventDefault) e.preventDefault();
+          if (first && first.focus) first.focus();
+        }
+        return;
+      }
       if (e.key !== 'Escape') return;
       var timer = getEl('timerOverlay');
       if (timer && !timer.hidden) { closeTimer(); return; }
@@ -1562,6 +1677,9 @@
     bindContainers();
     bindOverlays();
     bindKeyboard();
+    doc.addEventListener('visibilitychange', function () {
+      if (!doc.hidden && needWakeLock()) requestWakeLock();
+    });
     startReminderLoop();
   }
 

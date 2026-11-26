@@ -313,11 +313,122 @@ check('FP.program() 能生成训练日（依赖 js/data.js）', () => {
 
 check('renderAll() 不抛异常', () => { FP.renderAll(); });
 
-['home', 'training', 'diet', 'weight', 'settings'].forEach((view) => {
+['home', 'training', 'diet', 'weight', 'achievements', 'settings'].forEach((view) => {
   check('切换到视图 ' + view + ' 并渲染', () => {
     FP.go(view);
     if (FP.state.ui.view !== view) throw new Error('视图状态未更新');
   });
+});
+
+check('版本号在 app / core / package.json / version.txt 中一致', () => {
+  const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
+  const ver = fs.readFileSync(path.join(ROOT, 'version.txt'), 'utf8').trim();
+  if (FP.VERSION !== pkg.version || FP.VERSION !== ver || FP.core.version !== FP.VERSION) {
+    throw new Error('版本不一致：app=' + FP.VERSION + ' core=' + FP.core.version + ' pkg=' + pkg.version + ' txt=' + ver);
+  }
+});
+
+check('成就模块按当年训练次数过滤并正确渲染徽章', () => {
+  const year = new Date().getFullYear();
+  FP.state.sessions = [
+    { date: year + '-05-01', dayTitle: '推 A', setsCount: 12 },
+    { date: (year - 1) + '-05-01', dayTitle: '拉 A', setsCount: 10 }
+  ];
+  FP.go('achievements');
+  const txt = getEl('achievementProgressText').textContent;
+  const gridHtml = getEl('achievementGrid').innerHTML;
+  FP.state.sessions = [];
+  if (txt.indexOf('本年已训练 1 次') === -1 || txt.indexOf('累计 2 次') === -1) {
+    throw new Error('年度统计文案异常：' + txt);
+  }
+  if (gridHtml.indexOf('achievement-item') === -1) {
+    throw new Error('成就徽章未渲染');
+  }
+});
+
+check('「斤」单位下体重提交与目标保存正确换算为 kg', () => {
+  FP.state.settings.weightUnit = 'jin';
+  FP.state.weights = [];
+  FP.state.targetWeight = null;
+  FP.go('weight');
+  getEl('weightDate').value = '2026-11-26';
+  getEl('weightKg').value = '140';
+  getEl('bodyFat').value = '';
+  getEl('weightForm')._handlers.submit[0]({ preventDefault: noop });
+  const saved = FP.state.weights[FP.state.weights.length - 1];
+  if (!saved || saved.kg !== 70) {
+    throw new Error('140 斤应存为 70 kg，实际：' + (saved && saved.kg));
+  }
+  getEl('targetWeight').value = '130';
+  getEl('saveTargetBtn')._handlers.click[0]({});
+  if (FP.state.targetWeight !== 65) {
+    throw new Error('目标 130 斤应存为 65 kg，实际：' + FP.state.targetWeight);
+  }
+  FP.weight.render();
+  if (Number(getEl('targetWeight').value) !== 130) {
+    throw new Error('目标体重回填应为 130 斤，实际：' + getEl('targetWeight').value);
+  }
+  FP.state.settings.weightUnit = 'kg';
+  FP.state.weights = [];
+  FP.state.targetWeight = null;
+});
+
+check('4 天胸背肩腿分化与 fillForm() 状态同步', () => {
+  FP.state.profile.days = 4;
+  FP.state.profile.split = 'bro';
+  FP.recalc({ resetEdits: true });
+  FP.fillForm();
+  const prog = FP.program();
+  if (FP.currentSplit() !== 'bro' || !prog || prog.length !== 4) {
+    throw new Error('4 天 bro 分化异常');
+  }
+  if (getEl('split').value !== 'bro' || getEl('splitField').hidden !== false) {
+    throw new Error('fillForm 未正确同步 #split 或 #splitField');
+  }
+  FP.state.profile.days = 3;
+  FP.state.profile.split = 'upperlower';
+  FP.recalc({ resetEdits: true });
+});
+
+check('修改训练天数时日程 weekdays 同步更新', () => {
+  getEl('days').value = '5';
+  getEl('days')._handlers.change.forEach((fn) => fn());
+  if (!FP.state.schedule || FP.state.schedule.weekdays.length !== 5) {
+    throw new Error('5 天计划日程未同步：' + JSON.stringify(FP.state.schedule));
+  }
+  getEl('days').value = '3';
+  getEl('days')._handlers.change.forEach((fn) => fn());
+});
+
+check('sw.js PRECACHE 包含 achievements.js 且全部文件存在', () => {
+  const swCode = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+  const swSandbox = { self: { addEventListener: noop } };
+  vm.runInContext(swCode, vm.createContext(swSandbox));
+  const list = swSandbox.PRECACHE || [];
+  if (list.indexOf('./js/achievements.js') === -1) {
+    throw new Error('PRECACHE 缺少 ./js/achievements.js');
+  }
+  list.forEach((item) => {
+    if (item === './') return;
+    const full = path.join(ROOT, item.replace(/^\.\//, ''));
+    if (!fs.existsSync(full)) throw new Error('PRECACHE 引用了不存在的文件：' + item);
+  });
+});
+
+check('dev-server safePath 拦截路径穿越、同前缀兄弟目录与畸形编码', () => {
+  const devServer = require(path.join(ROOT, 'scripts', 'dev-server.js'));
+  if (devServer.safePath('/index.html') !== path.join(ROOT, 'index.html')) {
+    throw new Error('正常路径解析失败');
+  }
+  if (devServer.safePath('/../secret.txt') !== null) {
+    throw new Error('未拦截 ../ 路径穿越');
+  }
+  if (devServer.safePath('/../' + path.basename(ROOT) + '-other/secret.txt') !== null) {
+    throw new Error('未拦截同前缀兄弟目录穿越');
+  }
+  if (devServer.safePath('/%E0%A4%A') !== null) {
+    throw new Error('畸形 URL 编码应返回 null');
+  }
 });
 
 check('重复渲染三次保持幂等（无异常）', () => {

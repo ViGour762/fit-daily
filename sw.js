@@ -4,7 +4,7 @@
  */
 'use strict';
 
-var CACHE_NAME = 'fitdaily-shell-20261105';
+var CACHE_NAME = 'fitdaily-shell-v1.3.1';
 var PRECACHE = [
   './',
   './index.html',
@@ -19,9 +19,19 @@ var PRECACHE = [
   './js/weight.js',
   './js/settings.js',
   './js/dashboard.js',
+  './js/achievements.js',
   './js/app.js',
   './img/icon-192.png',
-  './img/icon-512.png'
+  './img/icon-512.png',
+  './img/fire-small.png',
+  './img/fire-mid.png',
+  './img/fire-big.png',
+  './img/medal-1.png',
+  './img/medal-2.png',
+  './img/medal-3.png',
+  './img/cup-bronze.png',
+  './img/cup-silver.png',
+  './img/cup-gold.png'
 ];
 
 self.addEventListener('install', function (event) {

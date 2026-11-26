@@ -101,8 +101,12 @@
     applyUnitLabels();
   }
 
-  /** 首页表单的单位后缀 / 标签（与 app.js 的 syncUnitLabels 行为一致） */
+  /** 首页与体重页表单的单位后缀 / 标签 */
   function applyUnitLabels() {
+    if (typeof FP.syncUnitLabels === 'function') {
+      FP.syncUnitLabels();
+      return;
+    }
     var weightUnit = FP.util.weightUnit();
     var heightUnit = FP.util.heightUnit();
     setText('#weightUnitSuffix', weightUnit === 'jin' ? '斤' : 'kg');
@@ -175,7 +179,7 @@
     if ((current.customFoods || []).length) bits.push('自定义食材 ' + current.customFoods.length + ' 种');
     var checkins = current.checkins && typeof current.checkins === 'object' ? Object.keys(current.checkins).length : 0;
     if (checkins) bits.push('打卡 ' + checkins + ' 天');
-    el.textContent = bits.join(' · ') + '。版本 v' + (FP.VERSION || '1.2.0') + '。';
+    el.textContent = bits.join(' · ') + '。版本 v' + (FP.VERSION || '1.3.1') + '。';
   }
 
   /** 参考文献：数据缺失时保留 index.html 里的静态列表 */
@@ -332,13 +336,22 @@
 
   function convertWeightInput(prevUnit, nextUnit) {
     var el = $('#weight');
-    if (!el) return;
-    var kg = core.toNum(state().profile && state().profile.weight, 70);
-    var raw = core.toNum(el.value, NaN);
-    if (isFinite(raw) && raw > 0) {
-      kg = prevUnit === 'jin' ? core.jinToKg(raw) : raw;
+    if (el) {
+      var kg = core.toNum(state().profile && state().profile.weight, 70);
+      var raw = core.toNum(el.value, NaN);
+      if (isFinite(raw) && raw > 0) {
+        kg = prevUnit === 'jin' ? core.jinToKg(raw) : raw;
+      }
+      el.value = nextUnit === 'jin' ? core.kgToJin(kg) : core.round(kg, 1);
     }
-    el.value = nextUnit === 'jin' ? core.kgToJin(kg) : core.round(kg, 1);
+    var logEl = $('#weightKg');
+    if (logEl) {
+      var logRaw = core.toNum(logEl.value, NaN);
+      if (isFinite(logRaw) && logRaw > 0) {
+        var logKg = prevUnit === 'jin' ? core.jinToKg(logRaw) : logRaw;
+        logEl.value = nextUnit === 'jin' ? core.kgToJin(logKg) : core.round(logKg, 1);
+      }
+    }
   }
 
   function convertHeightInput(prevUnit, nextUnit) {
@@ -539,7 +552,7 @@
     var current = state();
     var payload = {
       app: 'FitDaily 本地版',
-      version: FP.VERSION || '1.2.0',
+      version: FP.VERSION || '1.3.1',
       exportedAt: new Date().toISOString(),
       counts: {
         weights: (current.weights || []).length,
@@ -573,8 +586,12 @@
     Object.keys(next).forEach(function (key) { current[key] = next[key]; });
   }
 
-  /** 导入后同步首页表单（app.js 未暴露 fillForm，这里按其规则重新填一次） */
+  /** 导入后同步首页表单 */
   function fillHomeForm() {
+    if (typeof FP.fillForm === 'function') {
+      FP.fillForm();
+      return;
+    }
     var profile = state().profile || {};
     function setValue(sel, value) {
       var node = $(sel);
@@ -590,6 +607,9 @@
     setValue('#experience', profile.experience);
     setValue('#diet', profile.diet);
     setValue('#equipment', profile.equipment);
+    setValue('#split', profile.split === 'bro' ? 'bro' : 'upperlower');
+    var splitField = $('#splitField');
+    if (splitField) splitField.hidden = core.toNum(profile.days, 3) !== 4;
     $$('#sexSeg .seg-btn').forEach(function (btn) {
       var active = btn.dataset.value === profile.sex;
       btn.classList.toggle('active', active);

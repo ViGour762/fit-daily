@@ -38,8 +38,12 @@ fs.readdirSync(jsDir).filter((f) => f.endsWith('.js')).forEach((f) => {
     v.split(/\s+/).forEach((c) => jsClasses.push(c));
     return '';
   });
-  src.replace(/classList\.(?:add|toggle|remove)\(\s*'([^']+)'/g, (_, v) => { jsClasses.push(v); return ''; });
-  src.replace(/className\s*=\s*'([^']+)'/g, (_, v) => { v.split(/\s+/).forEach((c) => jsClasses.push(c)); return ''; });
+  src.replace(/classList\.(?:add|toggle|remove)\(\s*(['"])([^'"]+)\1/g, (_, __, v) => { jsClasses.push(v); return ''; });
+  src.replace(/className\s*=\s*(['"])([^'"]+)\1/g, (_, __, v) => { v.split(/\s+/).forEach((c) => jsClasses.push(c)); return ''; });
+  src.replace(/className\s*=\s*`([^`]*)`/g, (_, v) => {
+    v.replace(/\$\{[^}]*\}/g, ' ').split(/\s+/).forEach((c) => jsClasses.push(c));
+    return '';
+  });
 });
 
 /* 2. 收集 CSS 中出现的类选择器（支持多文件） */
@@ -67,7 +71,7 @@ if (realMissing.length === 0) {
   process.exit(0);
 }
 
-console.log('\n以下 ' + realMissing.length + ' 个 class 在 styles.css 中未找到：');
+console.log('\n以下 ' + realMissing.length + ' 个 class 在 css/*.css 中未找到：');
 realMissing.forEach((c) => console.log('  - .' + c));
 console.log('\n提示：JS 动态注入的结构请按 docs/api.md 的类名约定补齐样式。');
 process.exit(strict ? 1 : 0);

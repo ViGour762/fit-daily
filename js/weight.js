@@ -529,14 +529,17 @@
       return;
     }
 
+    var allSessions = (state() && state().sessions) || [];
     var recent = list.slice(-RECENT_SESSIONS).reverse();
     var rows = recent.map(function (item) {
+      var origIdx = allSessions.indexOf(item);
       return '<tr>' +
         '<td>' + esc(item.date) + '</td>' +
         '<td>' + esc(item.dayTitle || '训练') + '</td>' +
         '<td>' + esc(num(sessionVolume(item))) + ' 组</td>' +
         '<td>' + (core.toNum(item.durationMin, 0) > 0 ? esc(num(item.durationMin) + ' 分钟') : '—') + '</td>' +
         '<td>' + (sessionKcal(item) > 0 ? esc(num(sessionKcal(item)) + ' kcal') : '—') + '</td>' +
+        '<td><button type="button" class="btn btn-ghost" data-session-del="' + origIdx + '">删除</button></td>' +
       '</tr>';
     });
 
@@ -547,7 +550,7 @@
     box.innerHTML =
       '<div class="table-wrap">' +
         '<table aria-label="最近训练记录">' +
-          '<thead><tr><th>日期</th><th>训练日</th><th>完成组数</th><th>用时</th><th>消耗</th></tr></thead>' +
+          '<thead><tr><th>日期</th><th>训练日</th><th>完成组数</th><th>用时</th><th>消耗</th><th>操作</th></tr></thead>' +
           '<tbody>' + rows.join('') + '</tbody>' +
         '</table>' +
       '</div>' + more;
@@ -636,9 +639,10 @@
       return;
     }
 
-    var kg = core.toNum(kgEl && kgEl.value, NaN);
+    var rawKg = core.toNum(kgEl && kgEl.value, NaN);
+    var kg = FP.util && FP.util.kgFromInput ? FP.util.kgFromInput(rawKg) : rawKg;
     if (!isFinite(kg) || kg < 20 || kg > 250) {
-      FP.toast('体重需在 20–250 kg 之间', true);
+      FP.toast(weightUnit() === 'jin' ? '体重需在 40–500 斤之间' : '体重需在 20–250 kg 之间', true);
       return;
     }
 
@@ -674,7 +678,8 @@
     FP.save();
     if (kgEl) kgEl.value = '';
     if (fatEl) fatEl.value = '';
-    render();
+    if (typeof FP.renderAll === 'function') FP.renderAll();
+    else render();
     FP.toast((replaced ? '已更新 ' : '已记录 ') + date + '：' + FP.util.unitWeight(kg));
   }
 
@@ -685,20 +690,23 @@
     if (raw === '') {
       state().targetWeight = null;
       FP.save();
-      render();
+      if (typeof FP.renderAll === 'function') FP.renderAll();
+      else render();
       FP.toast('已清除目标体重');
       return;
     }
 
-    var value = core.toNum(raw, NaN);
+    var rawTarget = core.toNum(raw, NaN);
+    var value = FP.util && FP.util.kgFromInput ? FP.util.kgFromInput(rawTarget) : rawTarget;
     if (!isFinite(value) || value < 30 || value > 250) {
-      FP.toast('目标体重需在 30–250 kg 之间', true);
+      FP.toast(weightUnit() === 'jin' ? '目标体重需在 60–500 斤之间' : '目标体重需在 30–250 kg 之间', true);
       return;
     }
 
     state().targetWeight = core.round(value, 1);
     FP.save();
-    render();
+    if (typeof FP.renderAll === 'function') FP.renderAll();
+    else render();
     FP.toast('目标体重已保存为 ' + FP.util.unitWeight(state().targetWeight));
   }
 
@@ -717,8 +725,26 @@
     }
     if (!removed) return;
     FP.save();
-    render();
+    if (typeof FP.renderAll === 'function') FP.renderAll();
+    else render();
     FP.toast('已删除 ' + date + ' 的体重记录');
+  }
+
+  function onSessionListClick(event) {
+    var target = event && event.target;
+    var btn = target && target.closest ? target.closest('[data-session-del]') : null;
+    if (!btn) return;
+    var idx = Math.round(core.toNum(btn.getAttribute('data-session-del'), -1));
+    var sessions = (state() && state().sessions) || [];
+    var item = sessions[idx];
+    if (!item) return;
+    var label = (item.date || '') + ' · ' + (item.dayTitle || '训练');
+    if (typeof root.confirm === 'function' && !root.confirm('确定删除「' + label + '」这条训练记录吗？')) return;
+    sessions.splice(idx, 1);
+    FP.save();
+    if (typeof FP.renderAll === 'function') FP.renderAll();
+    else render();
+    FP.toast('已删除训练记录');
   }
 
   function redrawCharts() {
@@ -750,6 +776,9 @@
     var list = $('#weightList');
     if (list) list.addEventListener('click', onListClick);
 
+    var sessionList = $('#sessionList');
+    if (sessionList) sessionList.addEventListener('click', onSessionListClick);
+
     var dateEl = $('#weightDate');
     if (dateEl && !dateEl.value) dateEl.value = core.todayISO();
 
@@ -780,7 +809,9 @@
 
     var targetInput = $('#targetWeight');
     if (targetInput && doc.activeElement !== targetInput) {
-      targetInput.value = current.targetWeight == null ? '' : core.round(current.targetWeight, 1);
+      targetInput.value = current.targetWeight == null
+        ? ''
+        : (FP.util && FP.util.unitWeightValue ? FP.util.unitWeightValue(current.targetWeight) : core.round(current.targetWeight, 1));
     }
 
     renderList();

@@ -34,9 +34,16 @@ const MIME = {
 };
 
 function safePath(urlPath) {
-  const decoded = decodeURIComponent(urlPath.split('?')[0].split('#')[0]);
-  const target = path.normalize(path.join(ROOT, decoded));
-  if (!target.startsWith(ROOT)) return null;
+  let decoded;
+  try {
+    decoded = decodeURIComponent(String(urlPath || '').split('?')[0].split('#')[0]);
+  } catch (e) {
+    return null;
+  }
+  const clean = decoded.replace(/^[/\\]+/, '');
+  const target = path.resolve(ROOT, clean);
+  const rel = path.relative(ROOT, target);
+  if (rel.startsWith('..') || path.isAbsolute(rel)) return null;
   return target;
 }
 
@@ -93,4 +100,8 @@ function listen(port, attempt) {
   });
 }
 
-listen(DEFAULT_PORT, 0);
+if (require.main === module) {
+  listen(DEFAULT_PORT, 0);
+}
+
+module.exports = { safePath: safePath, ROOT: ROOT };
