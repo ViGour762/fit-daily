@@ -31,7 +31,6 @@
     abortCtrl: null,
     lastFocus: null,
     pendingImage: null,
-    appliedActions: {},
     lastUndo: null
   };
 
@@ -172,13 +171,18 @@
     });
   }
 
-  function actionKey(msgIdx, actIdx) { return msgIdx + ':' + actIdx; }
+  function msgIdOf(msg, msgIdx) {
+    if (msg && msg.id) return String(msg.id);
+    return 'idx-' + msgIdx;
+  }
 
-  function renderActionCardsHtml(actions, msgIdx) {
+  function actionKey(msg, msgIdx, actIdx) { return msgIdOf(msg, msgIdx) + ':' + actIdx; }
+
+  function renderActionCardsHtml(actions, msg, msgIdx) {
     if (!actions || !actions.length) return '';
     return actions.map(function (act, actIdx) {
-      var key = actionKey(msgIdx, actIdx);
-      var applied = !!S.appliedActions[key];
+      var key = actionKey(msg, msgIdx, actIdx);
+      var applied = !!(msg && msg.applied && msg.applied[actIdx]);
       var canUndo = applied && S.lastUndo && S.lastUndo.key === key;
       return '<div class="ai-action-card glass-inset">' +
         '<div class="ai-action-head"><span>⚡ 可执行建议</span>' +
@@ -193,10 +197,23 @@
     }).join('');
   }
 
+  function findLibraryExerciseByName(name) {
+    if (!name || typeof FP.exerciseList !== 'function') return null;
+    var norm = String(name).replace(/\s+/g, '').toLowerCase();
+    var list = FP.exerciseList() || [];
+    for (var i = 0; i < list.length; i++) {
+      var ex = list[i];
+      if (!ex || !ex.name) continue;
+      if (String(ex.name).replace(/\s+/g, '').toLowerCase() === norm) return ex;
+    }
+    return null;
+  }
+
   function applyAiAction(msgIdx, actIdx) {
     var c = core();
     var msg = aiState().history[msgIdx];
     if (!msg || typeof c.parseAiActions !== 'function') return;
+    if (msg.applied && msg.applied[actIdx]) return;
     var parsed = c.parseAiActions(msg.content);
     var act = parsed.actions[actIdx];
     if (!act) return;
@@ -234,14 +251,15 @@
       }
     } else if (act.type === 'swap_exercise') {
       if (!st.overrides || typeof st.overrides !== 'object') st.overrides = {};
+      var matchedEx = findLibraryExerciseByName(act.name);
       st.overrides[act.slot] = {
-        key: act.slot + '-ai',
-        name: act.name,
+        key: (matchedEx && matchedEx.key) ? matchedEx.key : (act.slot + '-ai'),
+        name: (matchedEx && matchedEx.name) ? matchedEx.name : act.name,
         sets: act.sets,
         reps: act.reps,
         rest: act.rest,
-        muscle: act.muscle || '',
-        tip: act.tip || ''
+        muscle: act.muscle || (matchedEx && matchedEx.muscle) || '',
+        tip: act.tip || (matchedEx && matchedEx.tip) || ''
       };
     } else if (act.type === 'add_calorie_bank') {
       if (!st.calorieBank || typeof st.calorieBank !== 'object') st.calorieBank = { entries: [] };
@@ -280,9 +298,10 @@
       st.weights.sort(function (a, b) { return a.date < b.date ? -1 : (a.date > b.date ? 1 : 0); });
     }
 
-    var key = actionKey(msgIdx, actIdx);
-    S.appliedActions[key] = true;
-    S.lastUndo = { key: key, snapshot: snapshot };
+    var key = actionKey(msg, msgIdx, actIdx);
+    if (!msg.applied || typeof msg.applied !== 'object') msg.applied = {};
+    msg.applied[actIdx] = true;
+    S.lastUndo = { key: key, msgIdx: msgIdx, msgId: msg.id || null, actIdx: actIdx, snapshot: snapshot };
     if (FP.invalidate) FP.invalidate();
     if (FP.save) FP.save(true);
     if (FP.renderAll) FP.renderAll();
@@ -301,7 +320,15 @@
     st.deload = snap.deload;
     st.injuries = snap.injuries;
     st.weights = snap.weights;
-    delete S.appliedActions[key];
+    var hist = aiState().history || [];
+    for (var i = 0; i < hist.length; i++) {
+      var m = hist[i];
+      if (!m) continue;
+      if ((S.lastUndo.msgId && m.id === S.lastUndo.msgId) || (!S.lastUndo.msgId && i === S.lastUndo.msgIdx)) {
+        if (m.applied) delete m.applied[S.lastUndo.actIdx];
+        break;
+      }
+    }
     S.lastUndo = null;
     if (FP.invalidate) FP.invalidate();
     if (FP.save) FP.save(true);
@@ -342,7 +369,7 @@
         if (isStreamingThis && parsed.hasPendingAction) {
           cardsHtml = '<div class="ai-action-loading">⚡ 正在生成可执行操作卡片…</div>';
         } else {
-          cardsHtml = renderActionCardsHtml(parsed.actions, idx);
+          cardsHtml = renderActionCardsHtml(parsed.actions, msg, idx);
         }
       }
       return '<div class="ai-msg ' + (isUser ? 'ai-msg-user' : 'ai-msg-assistant') + '">' +
@@ -427,12 +454,19 @@
 
   function pushHistory(role, content) {
     var cfg = aiState();
-    cfg.history.push({ role: role, content: content });
+    cfg.history.push({
+      id: 'm-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
+      role: role,
+      content: content
+    });
     if (cfg.history.length > 20) cfg.history = cfg.history.slice(-20);
   }
 
   function sendPrompt(text) {
     var prompt = String(text || '').trim();
+    if (!prompt && S.pendingImage && S.pendingImage.dataUrl) {
+      prompt = '请分析这张图片并结合我的健身与饮食计划给出建议。';
+    }
     if (!prompt || S.streaming) return;
     if (!isOnline()) {
       if (FP.toast) FP.toast('当前处于离线状态，无法连接 AI 接口', true);
@@ -589,7 +623,6 @@
       clearBtn.addEventListener('click', function () {
         if (S.streaming) stopStream();
         aiState().history = [];
-        S.appliedActions = {};
         S.lastUndo = null;
         if (FP.save) FP.save();
         renderMessages();

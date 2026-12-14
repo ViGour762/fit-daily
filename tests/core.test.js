@@ -581,6 +581,43 @@ test('今日已吃记录计算正常三餐剩余与真实超标，AI 识餐解�
   assert.strictEqual(actRes.actions[0].kcal, 600);
 });
 
+test('审计回归：自适应 TDEE 不自激、热量银行触底不虚增且周日不误报、数学乘号不变斜体', () => {
+  const base = core.calcNutrition(profile, 15);
+  const weights = [
+    { date: '2026-11-20', kg: 70.6 },
+    { date: '2026-11-24', kg: 70.4 },
+    { date: '2026-11-28', kg: 70.1 },
+    { date: '2026-12-03', kg: 69.8 },
+    { date: '2026-12-07', kg: 69.5 },
+    { date: '2026-12-11', kg: 69.2 }
+  ];
+  const r1 = core.calcAdaptiveTdee(weights, base, { appliedTdee: null });
+  const overridden = core.calcNutrition(profile, 15, { overrideTdee: r1.estimatedTdee });
+  const r2 = core.calcAdaptiveTdee(weights, overridden, {
+    appliedTdee: { appliedKcal: r1.estimatedTdee, appliedAt: '2026-12-14' }
+  });
+  assert.strictEqual(r2.estimatedTdee, r1.estimatedTdee, '当天应用自适应 TDEE 后不应产生正反馈漂移');
+
+  // 单日存超过 (target - floor) 时，存款上限不能超过当日可安全扣减额度
+  const maxSafe = base.target - base.bmr;
+  const overSave = core.calcCalorieBank(base, {
+    entries: [{ id: 's1', date: '2026-12-14', weekStart: '2026-12-14', type: 'save', deltaKcal: -1000 }]
+  }, '2026-12-14');
+  assert.strictEqual(overSave.savedCreditKcal, maxSafe, '触底截断后不应虚增聚餐额度');
+  assert.strictEqual(overSave.todaySaveLeft, 0);
+
+  // 周日（2026-12-20）记入爆碳：tomorrowPerDay 应为 0，sundayOvereatKcal 应有提示值
+  const sun = core.calcCalorieBank(base, {
+    entries: [{ id: 's2', date: '2026-12-20', weekStart: '2026-12-14', type: 'overeat', deltaKcal: 600 }]
+  }, '2026-12-20');
+  assert.strictEqual(sun.tomorrowPerDay, 0);
+  assert.strictEqual(sun.sundayOvereatKcal, 600);
+
+  // 数学乘号不应误变斜体
+  const mathHtml = core.renderSafeMarkdown('公式：10 * 70 + 6.25 * 175 = 1793.75');
+  assert.strictEqual(mathHtml.indexOf('<em>'), -1, '乘号公式不应触发斜体：' + mathHtml);
+});
+
 console.log('\n----------------------------------------');
 console.log('通过 ' + passed + ' 项，失败 ' + failed + ' 项');
 if (failed > 0) process.exitCode = 1;

@@ -147,7 +147,7 @@
       st.calorieBank = { entries: raw.calorieBank.entries.slice(-100) };
     }
     ['overrides', 'checkins', 'waterLogs', 'mealLogs'].forEach(function (k) {
-      if (raw[k] && typeof raw[k] === 'object') st[k] = raw[k];
+      if (raw[k] && typeof raw[k] === 'object' && !Array.isArray(raw[k])) st[k] = raw[k];
     });
     ['weights', 'sessions', 'customFoods'].forEach(function (k) {
       if (Array.isArray(raw[k])) st[k] = raw[k];
@@ -526,6 +526,18 @@
           if (ov[k] !== undefined && ov[k] !== '') base[k] = ov[k];
         });
       }
+      var effEx = (ov && ov.key) ? exerciseByKey(base.key) : ex;
+      if (ov && ov.key) {
+        if (effEx) {
+          base.group = effEx.group || '';
+          base.mistake = effEx.mistake || '';
+          base.fix = effEx.fix || '';
+        } else {
+          base.group = ov.group || '';
+          base.mistake = '';
+          base.fix = '';
+        }
+      }
       // 组数规则（与上游一致）：模板组数 → 新手 -1 → 一键降容再 -1，下限 2 组
       var setDelta = 0;
       if (state.program && state.program.experience === 'beginner') setDelta -= 1;
@@ -544,8 +556,13 @@
       }
       // 演示图：优先用动作自带的 img 字段（可能为空串=该动作没有演示图），
       // 变式动作通过 imageKey 复用同一张 webp
-      var imgKey = ex.imageKey || '';
-      base.img = ex.img !== undefined ? ex.img : (base.key ? 'img/' + (imgKey || base.key) + '.webp' : '');
+      var imgEx = effEx || {};
+      var imgKey = imgEx.imageKey || '';
+      if (ov && ov.key && !effEx) {
+        base.img = '';
+      } else {
+        base.img = imgEx.img !== undefined ? imgEx.img : (base.key ? 'img/' + (imgKey || base.key) + '.webp' : '');
+      }
       base.demo = base.img ? 'https://lihua2779.github.io/fit-plan/' + base.img : '';
       resolved.push(base);
     });
@@ -667,6 +684,7 @@
     };
     if (options.resetEdits) {
       state.overrides = {};
+      state.injuryBackup = {};
       state.reduceLevel = 0;
     }
     invalidate();

@@ -181,7 +181,7 @@
     if ((current.customFoods || []).length) bits.push('自定义食材 ' + current.customFoods.length + ' 种');
     var checkins = current.checkins && typeof current.checkins === 'object' ? Object.keys(current.checkins).length : 0;
     if (checkins) bits.push('打卡 ' + checkins + ' 天');
-    el.textContent = bits.join(' · ') + '。版本 v' + (FP.VERSION || '1.4.0') + '。';
+    el.textContent = bits.join(' · ') + '。版本 v' + (FP.VERSION || '1.5.0') + '。';
     var aiStatus = $('#aiKeyStatus');
     if (aiStatus) {
       var hasKey = false;
@@ -563,7 +563,7 @@
     var current = state();
     var payload = {
       app: 'FitDaily 本地版',
-      version: FP.VERSION || '1.4.0',
+      version: FP.VERSION || '1.5.0',
       exportedAt: new Date().toISOString(),
       counts: {
         weights: (current.weights || []).length,

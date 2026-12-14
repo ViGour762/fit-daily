@@ -500,6 +500,19 @@ check('v1.5 减载周降组数、自适应 TDEE 覆盖、伤病护盾与 AI 行�
   if (!parsed.actions.length || parsed.actions[0].kcal !== 450) {
     throw new Error('AI 行动卡片解析失败');
   }
+
+  // 动作替换后 group / mistake / fix 应刷新为新动作数据，且重新生成应清空 injuryBackup
+  FP.state.injuryBackup = { '0-0': { __none: true } };
+  FP.state.overrides['0-0'] = { key: 'bench', name: '杠铃卧推' };
+  FP.invalidate();
+  const ovEx = FP.program()[0].exercises[0];
+  if (ovEx.group !== 'chest') {
+    throw new Error('替换动作后 group 未刷新为 chest，实际：' + ovEx.group);
+  }
+  FP.recalc({ resetEdits: true });
+  if (Object.keys(FP.state.injuryBackup).length !== 0) {
+    throw new Error('recalc({ resetEdits: true }) 未清空 injuryBackup');
+  }
 });
 
 check('dev-server safePath 拦截路径穿越、同前缀兄弟目录与畸形编码', () => {

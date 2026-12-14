@@ -667,7 +667,10 @@
       return;
     }
     var st = state() || {};
-    var res = core.calcAdaptiveTdee(sortedWeights(), plan, { calorieBank: st.calorieBank });
+    var res = core.calcAdaptiveTdee(sortedWeights(), plan, {
+      calorieBank: st.calorieBank,
+      appliedTdee: st.adaptiveTdee
+    });
     var applied = st.adaptiveTdee && core.toNum(st.adaptiveTdee.appliedKcal, NaN);
     var hasApplied = isFinite(applied) && applied > 0;
 

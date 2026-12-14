@@ -996,18 +996,25 @@
     var entries = (bankState && Array.isArray(bankState.entries)) ? bankState.entries : [];
     var weekEntries = entries.filter(function (e) { return e && e.weekStart === weekStart; });
 
+    var floor = Math.max(basePlan.bmr, basePlan.profile && basePlan.profile.sex === 'female' ? 1200 : 1500);
+    var maxDailySave = Math.max(0, round(basePlan.target - floor, 0));
+
     var savedTotal = 0;
     var spentTotal = 0;
     var todayDirectKcal = 0;
     var amortizeTodayKcal = 0;
     var pendingOvereatKcal = 0;
     var tomorrowPerDay = 0;
+    var sundayOvereatKcal = 0;
+    var saveByDate = {};
 
     weekEntries.forEach(function (e) {
       var dKcal = toNum(e.deltaKcal, 0);
       if (e.type === 'save') {
-        savedTotal += Math.abs(dKcal);
-        if (e.date === today) todayDirectKcal -= Math.abs(dKcal);
+        var absSave = Math.abs(dKcal);
+        var dKey = e.date || today;
+        saveByDate[dKey] = (saveByDate[dKey] || 0) + absSave;
+        if (e.date === today) todayDirectKcal -= absSave;
       } else if (e.type === 'spend') {
         spentTotal += Math.abs(dKcal);
         if (e.date === today) todayDirectKcal += Math.abs(dKcal);
@@ -1019,14 +1026,19 @@
         if (e.date < today && daysLeftAfter > 0 && today <= weekEnd) {
           amortizeTodayKcal -= dKcal / daysLeftAfter;
         } else if (e.date === today) {
-          tomorrowPerDay += daysLeftAfter > 0 ? (dKcal / daysLeftAfter) : dKcal;
+          if (daysLeftAfter > 0) tomorrowPerDay += dKcal / daysLeftAfter;
+          else sundayOvereatKcal += dKcal;
         }
       }
     });
 
+    Object.keys(saveByDate).forEach(function (dKey) {
+      savedTotal += Math.min(saveByDate[dKey], maxDailySave);
+    });
+    var todaySaveLeft = Math.max(0, round(maxDailySave - (saveByDate[today] || 0), 0));
+
     var savedCreditKcal = Math.max(0, round(savedTotal - spentTotal, 0));
     var rawTodayAdjust = round(todayDirectKcal + amortizeTodayKcal, 0);
-    var floor = Math.max(basePlan.bmr, basePlan.profile && basePlan.profile.sex === 'female' ? 1200 : 1500);
     var rawTarget = round(basePlan.target + rawTodayAdjust, 0);
     var target = Math.max(floor, rawTarget);
     var clampedByFloor = rawTarget < floor;
@@ -1039,8 +1051,11 @@
       weekStart: weekStart,
       weekEntries: weekEntries,
       savedCreditKcal: savedCreditKcal,
+      todaySaveLeft: todaySaveLeft,
+      maxDailySave: maxDailySave,
       pendingOvereatKcal: round(pendingOvereatKcal, 0),
       tomorrowPerDay: round(tomorrowPerDay, 0),
+      sundayOvereatKcal: round(sundayOvereatKcal, 0),
       todayAdjustKcal: appliedDelta,
       clampedByFloor: clampedByFloor,
       floor: floor,
@@ -1902,7 +1917,26 @@
       bankAvgAdjust = sumAdj / Math.max(14, totalSpanDays);
     }
 
-    var avgIntake = toNum(basePlan.target, formulaTdee) + bankAvgAdjust;
+    var formulaPlan = calcNutrition(basePlan.profile, basePlan.adjust);
+    var formulaTdee = formulaPlan.tdee;
+    var formulaTarget = formulaPlan.target;
+
+    var baseAvgTarget = formulaTarget;
+    var appliedCfg = opts && opts.appliedTdee;
+    if (appliedCfg && toNum(appliedCfg.appliedKcal, 0) > 0 && appliedCfg.appliedAt) {
+      var appliedTarget = calcNutrition(basePlan.profile, basePlan.adjust, { overrideTdee: appliedCfg.appliedKcal }).target;
+      var apAt = String(appliedCfg.appliedAt);
+      if (apAt <= minIso) {
+        baseAvgTarget = appliedTarget;
+      } else if (apAt < maxIso) {
+        var apDate = parseISO(apAt);
+        var beforeDays = apDate ? clamp(Math.round((apDate.getTime() - firstDate.getTime()) / 86400000), 0, totalSpanDays) : totalSpanDays;
+        var afterDays = Math.max(0, totalSpanDays - beforeDays);
+        baseAvgTarget = (formulaTarget * beforeDays + appliedTarget * afterDays) / Math.max(1, totalSpanDays);
+      }
+    }
+
+    var avgIntake = baseAvgTarget + bankAvgAdjust;
     var rawEst = avgIntake - dailyDeltaKg * 7700;
     var minBound = Math.max(basePlan.bmr || 1000, formulaTdee - 700);
     var maxBound = formulaTdee + 700;
@@ -2277,7 +2311,7 @@
       s = s
         .replace(/\*\*\*([^*\n]+)\*\*\*/g, '<strong><em>$1</em></strong>')
         .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
-        .replace(/\*([^*\n]+)\*/g, '<em>$1</em>')
+        .replace(/\*([^\s*\n](?:[^*\n]*[^\s*\n])?)\*/g, '<em>$1</em>')
         .replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
       return s.replace(/\x01FPIC_(\d+)\x01/g, function (_, n) {
         return inlineCodes[Number(n)] || '';

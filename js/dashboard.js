@@ -86,6 +86,8 @@
       : '比维持' + (delta < 0 ? '低 ' : '高 ') + Math.abs(delta) + ' kcal · ' + plan.adjust + '% ' + (delta < 0 ? '缺口' : '盈余');
     if (todayNut && todayNut.hasAdjustment) {
       foot = '基础 ' + num(plan.target) + ' kcal · ' + (todayNut.badges || []).join(' · ');
+    } else if (plan.adaptiveTdeeUsed) {
+      foot += ' · 自适应 TDEE 校准';
     }
     return '' +
       '<div class="kpi glass-card kpi-kcal">' +

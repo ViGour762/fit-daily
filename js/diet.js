@@ -623,18 +623,32 @@
       shoppingHTML(plan, mp, selected.source);
   }
 
+  function transferredMealOvereatToday(st) {
+    var today = FP.core.todayISO();
+    var entries = (st.calorieBank && Array.isArray(st.calorieBank.entries)) ? st.calorieBank.entries : [];
+    var sum = 0;
+    entries.forEach(function (e) {
+      if (e && e.date === today && e.type === 'overeat' && e.source === 'mealLog') {
+        sum += Math.max(0, toNum(e.deltaKcal, 0));
+      }
+    });
+    return Math.round(sum);
+  }
+
   function mealLogHTML(todayNut) {
     if (!FP.core || typeof FP.core.calcMealLogSummary !== 'function') return '';
     var st = getState();
     var sum = FP.core.calcMealLogSummary(st.mealLogs, todayNut);
     var fillPct = Math.min(100, Math.max(0, sum.kcalPct || 0));
+    var alreadyTransferred = transferredMealOvereatToday(st);
+    var pendingTransfer = Math.max(0, sum.overeatKcal - alreadyTransferred);
 
     var extraBtns = [];
     if (sum.remain.kcal > 0 || sum.remain.protein > 0) {
       extraBtns.push('<button type="button" class="btn btn-soft btn-sm" data-action="fillPuzzleFromRemain">把剩余缺口填入凑单器</button>');
     }
-    if (sum.overeatKcal > 0) {
-      extraBtns.push('<button type="button" class="btn btn-primary btn-sm" data-action="transferOvereatToBank" data-kcal="' + sum.overeatKcal + '">将超标部分 (+' + sum.overeatKcal + ' kcal) 转入热量银行摊销</button>');
+    if (pendingTransfer > 0) {
+      extraBtns.push('<button type="button" class="btn btn-primary btn-sm" data-action="transferOvereatToBank" data-kcal="' + pendingTransfer + '">将超标部分 (+' + pendingTransfer + ' kcal) 转入热量银行摊销</button>');
     }
 
     var listHtml = sum.entries.length
@@ -660,7 +674,12 @@
         '<div class="bank-stat"><span>今日剩余</span><b>' + num(sum.remain.kcal) + ' kcal</b></div>' +
         '<div class="bank-stat"><span>剩余 P / C / F</span><b>' + num(sum.remain.protein, 0) + ' / ' + num(sum.remain.carbs, 0) + ' / ' + num(sum.remain.fat, 0) + ' g</b></div>' +
       '</div>' +
-      (sum.overeatKcal > 0 ? '<p class="meal-log-over">今日总摄入已超出目标 <b>+' + num(sum.overeatKcal) + ' kcal</b>，可选择仅把超出部分转入周热量银行平滑摊销。</p>' : '') +
+      (sum.overeatKcal > 0
+        ? ('<p class="meal-log-over">今日总摄入已超出目标 <b>+' + num(sum.overeatKcal) + ' kcal</b>' +
+            (pendingTransfer > 0
+              ? ('，有 <b>+' + num(pendingTransfer) + ' kcal</b> 尚未转入周热量银行摊销。')
+              : '（超标部分已全部转入周热量银行摊销）。') + '</p>')
+        : '') +
       (extraBtns.length ? '<div class="quick-links">' + extraBtns.join('') + '</div>' : '') +
       '<form class="meal-log-form" data-role="mealLogForm">' +
         '<div class="form-row">' +
@@ -778,6 +797,7 @@
       '</div>' +
       (b.clampedByFloor ? '<p class="diet-hint warn">已触发安全底线保护（不低于 ' + num(b.floor) + ' kcal 且保留全部蛋白质），剩余缺口建议通过轻度散步补齐。</p>' : '') +
       (b.tomorrowPerDay > 0 ? '<p class="diet-hint">今日超标部分将从明天起每日自动微调约 −' + num(b.tomorrowPerDay) + ' kcal 摊销。</p>' : '') +
+      (b.sundayOvereatKcal > 0 ? '<p class="diet-hint warn">今天是本周最后一天（周日），今日超标 ' + num(b.sundayOvereatKcal) + ' kcal 不会跨周自动扣减，建议下周通过轻度散步或适度减少碳水消化。</p>' : '') +
       '<div class="bank-actions">' +
         '<div class="bank-action-group">' +
           '<span class="field-label">聚餐爆碳摊销：</span>' +
@@ -1263,20 +1283,22 @@
 
   /* ---------- 4.1 饮食页：蛋白质来源切换 / 复制购物清单 ---------- */
 
-  function addBankEntry(type, deltaKcal, note) {
+  function addBankEntry(type, deltaKcal, note, source) {
     var st = getState();
     if (!st.calorieBank || typeof st.calorieBank !== 'object') st.calorieBank = { entries: [] };
     if (!Array.isArray(st.calorieBank.entries)) st.calorieBank.entries = [];
     var today = FP.core.todayISO();
     var weekStart = FP.core.isoDate(FP.core.startOfWeek(FP.core.parseISO(today)));
-    st.calorieBank.entries.push({
+    var item = {
       id: 'bk-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
       date: today,
       weekStart: weekStart,
       type: type,
       deltaKcal: deltaKcal,
       note: note || ''
-    });
+    };
+    if (source) item.source = source;
+    st.calorieBank.entries.push(item);
     FP.save();
     if (typeof FP.renderAll === 'function') FP.renderAll();
     else renderDiet();
@@ -1313,10 +1335,17 @@
         FP.toast('已记录超标 +' + okcal + ' kcal，将自动平摊到本周剩余天数');
       }
     } else if (action === 'bankSave') {
+      var tnSave = getTodayNutrition();
+      var saveLeft = tnSave && tnSave.bank ? tnSave.bank.todaySaveLeft : 1500;
       var skcal = Math.round(toNum(btn.getAttribute('data-kcal'), 0));
-      if (skcal > 0) {
-        addBankEntry('save', -skcal, '预存聚餐额度');
-        FP.toast('已存入 ' + skcal + ' kcal 到本周聚餐额度');
+      if (saveLeft <= 0) {
+        FP.toast('今日已触及安全热量底线，无法继续预存额度', true);
+        return;
+      }
+      var actualSave = Math.min(skcal, saveLeft);
+      if (actualSave > 0) {
+        addBankEntry('save', -actualSave, '预存聚餐额度');
+        FP.toast('已存入 ' + actualSave + ' kcal 到本周聚餐额度' + (actualSave < skcal ? '（受 BMR 安全底线限制已自动截断）' : ''));
       }
     } else if (action === 'bankSpend') {
       var tnBank = getTodayNutrition();
@@ -1385,11 +1414,15 @@
       renderDiet();
       FP.toast('已将今日剩余营养缺口填入凑单器');
     } else if (action === 'transferOvereatToBank') {
-      var ovKcal = Math.round(toNum(btn.getAttribute('data-kcal'), 0));
-      if (ovKcal > 0) {
-        addBankEntry('overeat', ovKcal, '今日实际摄入超出部分');
-        FP.toast('已将超标部分 +' + ovKcal + ' kcal 转入周热量银行摊销');
+      var tnOv = getTodayNutrition();
+      var ovSum = FP.core.calcMealLogSummary(st.mealLogs, tnOv);
+      var pendingOv = Math.max(0, ovSum.overeatKcal - transferredMealOvereatToday(st));
+      if (pendingOv <= 0) {
+        FP.toast('今日超标部分已转入过热量银行，无需重复操作');
+        return;
       }
+      addBankEntry('overeat', pendingOv, '今日实际摄入超出部分', 'mealLog');
+      FP.toast('已将超标部分 +' + pendingOv + ' kcal 转入周热量银行摊销');
     }
   }
 
@@ -1440,14 +1473,21 @@
       FP.toast('已记录超标 +' + kcal + ' kcal，将自动摊销');
     } else if (role === 'bankSaveForm') {
       event.preventDefault();
+      var tnSv = getTodayNutrition();
+      var svLeft = tnSv && tnSv.bank ? tnSv.bank.todaySaveLeft : 1500;
+      if (svLeft <= 0) {
+        FP.toast('今日已触及安全热量底线，无法继续预存额度', true);
+        return;
+      }
       var svInput = form.querySelector('[data-field="saveKcal"]');
       var svKcal = Math.round(toNum(svInput && svInput.value, 0));
       if (!isFinite(svKcal) || svKcal < 10 || svKcal > 1500) {
         FP.toast('请输入 10–1500 kcal 之间的预存数值', true);
         return;
       }
-      addBankEntry('save', -svKcal, '自定义预存额度');
-      FP.toast('已自定义存入 ' + svKcal + ' kcal 到本周聚餐额度');
+      var actSv = Math.min(svKcal, svLeft);
+      addBankEntry('save', -actSv, '自定义预存额度');
+      FP.toast('已自定义存入 ' + actSv + ' kcal 到本周聚餐额度' + (actSv < svKcal ? '（受 BMR 安全底线限制已自动截断）' : ''));
     } else if (role === 'bankSpendForm') {
       event.preventDefault();
       var tnSp = getTodayNutrition();
