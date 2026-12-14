@@ -600,11 +600,43 @@
   }
 
   function renderWarmupGraphic(key, label) {
+    if (FP.warmup && typeof FP.warmup.media === 'function') {
+      try { return FP.warmup.media(key, label); } catch (e) { /* 兜底 */ }
+    }
     if (FP.warmup && typeof FP.warmup.svg === 'function') {
       try { return FP.warmup.svg(key, label); } catch (e) { /* 兜底 */ }
     }
     var fb = placeholderSvg(label || '动态热身');
     return '<img class="demo-img" src="' + esc(fb) + '" alt="' + esc(label || '动态热身') + '">';
+  }
+
+  function playWarmupVideos(scope) {
+    if (!scope || !scope.querySelectorAll) return;
+    var videos = scope.querySelectorAll('.pre-warmup-video');
+    Array.prototype.forEach.call(videos, function (v) {
+      if (v && typeof v.play === 'function') {
+        try {
+          var p = v.play();
+          if (p && typeof p.catch === 'function') p.catch(function () {});
+        } catch (e) { /* 自动播放策略忽略 */ }
+      }
+    });
+  }
+
+  function handleVideoError(el) {
+    if (!el || el.tagName !== 'VIDEO') return;
+    if (el.getAttribute('data-fb-done') === '1') return;
+    var remote = el.getAttribute('data-remote-video') || '';
+    var remotePoster = el.getAttribute('data-remote-poster') || '';
+    var cur = el.getAttribute('src') || '';
+    if (remote && cur !== remote) {
+      if (remotePoster) el.setAttribute('poster', remotePoster);
+      el.setAttribute('src', remote);
+      el.setAttribute('data-fb-done', '1');
+      if (typeof el.load === 'function') { try { el.load(); } catch (e) { /* 忽略 */ } }
+    } else {
+      el.setAttribute('data-fb-done', '1');
+    }
   }
 
   function preWarmupBoxHtml(day, dayIndex) {
@@ -1615,6 +1647,7 @@
     if (wSvg) {
       wSvg.hidden = false;
       wSvg.innerHTML = renderWarmupGraphic(item.key, item.name);
+      playWarmupVideos(wSvg);
     }
     if (wTimer) wTimer.hidden = false;
     if (wClock) text(wClock, fmtClock(leftSec));
@@ -2449,7 +2482,8 @@
   }
 
   function onImgErrorCapture(e) {
-    handleImgError(e.target);
+    if (e.target && e.target.tagName === 'VIDEO') handleVideoError(e.target);
+    else handleImgError(e.target);
   }
 
   function bindContainers() {
@@ -2457,6 +2491,11 @@
     var cc = getEl('calendarContent');
     if (tc) {
       tc.addEventListener('click', onClick);
+      tc.addEventListener('toggle', function (e) {
+        if (e.target && e.target.classList && e.target.classList.contains('pre-warmup-box') && e.target.open) {
+          playWarmupVideos(e.target);
+        }
+      }, true);
       tc.addEventListener('keydown', function (e) {
         if (e.key !== 'Enter' && e.key !== ' ') return;
         var t = closest(e.target, '[data-act="muscle-info"]');
@@ -2511,6 +2550,8 @@
       if (close) close.addEventListener('click', function () { endSession(true); });
       var gif = getEl('sessionGif');
       if (gif) gif.addEventListener('error', function () { handleImgError(gif); });
+      var wSvg = getEl('sessionWarmupSvg');
+      if (wSvg) wSvg.addEventListener('error', function (e) { handleVideoError(e.target); }, true);
 
       var swapBtn = getEl('sessionSwapBtn');
       if (swapBtn) {

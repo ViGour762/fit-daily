@@ -28,6 +28,8 @@ const MIME = {
   '.jpeg': 'image/jpeg',
   '.webp': 'image/webp',
   '.gif': 'image/gif',
+  '.mp4': 'video/mp4',
+  '.webm': 'video/webm',
   '.ico': 'image/x-icon',
   '.ics': 'text/calendar; charset=utf-8',
   '.csv': 'text/csv; charset=utf-8'
@@ -67,6 +69,30 @@ const server = http.createServer((req, res) => {
     if (!err && stat.isDirectory()) {
       filePath = path.join(filePath, 'index.html');
     }
+    const type = MIME[path.extname(filePath).toLowerCase()] || 'application/octet-stream';
+    const range = (!err && stat && !stat.isDirectory() && req.headers && req.headers.range) ? String(req.headers.range).trim() : '';
+    if (range) {
+      const m = /^bytes=(\d*)-(\d*)$/.exec(range);
+      if (m) {
+        const total = stat.size;
+        let start = m[1] ? Number(m[1]) : 0;
+        let end = m[2] ? Number(m[2]) : total - 1;
+        if (!m[1] && m[2]) { start = Math.max(0, total - Number(m[2])); end = total - 1; }
+        if (start >= total || end >= total || start > end) {
+          return send(res, 416, '', { 'Content-Range': 'bytes */' + total });
+        }
+        res.writeHead(206, {
+          'Content-Range': 'bytes ' + start + '-' + end + '/' + total,
+          'Accept-Ranges': 'bytes',
+          'Content-Length': end - start + 1,
+          'Content-Type': type,
+          'Cache-Control': 'no-store',
+          'Access-Control-Allow-Origin': '*'
+        });
+        if (req.method === 'HEAD') return res.end();
+        return fs.createReadStream(filePath, { start: start, end: end }).pipe(res);
+      }
+    }
     fs.readFile(filePath, (readErr, data) => {
       if (readErr) {
         // 单页应用回退
@@ -76,8 +102,10 @@ const server = http.createServer((req, res) => {
         });
         return;
       }
-      const type = MIME[path.extname(filePath).toLowerCase()] || 'application/octet-stream';
-      send(res, 200, req.method === 'HEAD' ? '' : data, { 'Content-Type': type });
+      send(res, 200, req.method === 'HEAD' ? '' : data, {
+        'Content-Type': type,
+        'Accept-Ranges': 'bytes'
+      });
     });
   });
 });

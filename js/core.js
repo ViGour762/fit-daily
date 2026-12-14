@@ -1122,12 +1122,12 @@
     },
     {
       key: 'chest_opener',
-      name: '动态扩胸夹背',
+      name: '站姿动态扩胸',
       groups: ['chest', 'shoulders', 'back'],
       durationSec: 35,
       repsText: '15 次',
       targetLabel: '胸大肌 · 上背菱形肌',
-      tip: '手臂水平外展到极限时轻夹肩胛骨，回抱时放松胸肩前侧。',
+      tip: '站姿双臂水平向后打开伸展胸大肌，回抱时轻柔呼吸，充分润滑胸肩前侧。',
       avoidInjuries: []
     },
     {
@@ -1142,12 +1142,12 @@
     },
     {
       key: 'wall_slide',
-      name: '站姿 W-Y 滑举',
+      name: '靠墙天使滑举',
       groups: ['shoulders', 'back'],
       durationSec: 40,
       repsText: '12 次',
       targetLabel: '中下斜方肌 · 外旋肌群',
-      tip: '沉肩贴紧假想墙面，手肘与腕背向上滑动至 Y 字，收紧核心不顶腰。',
+      tip: '后背与手臂轻贴墙面，从 W 字沿墙面向上滑举至 Y 字，收紧核心不顶腰。',
       avoidInjuries: []
     },
     {
@@ -1172,32 +1172,32 @@
     },
     {
       key: 'thoracic_rotation',
-      name: '站姿胸椎旋转',
+      name: '翻书式胸椎旋转',
       groups: ['back', 'chest', 'core'],
       durationSec: 40,
       repsText: '每侧 8 次',
       targetLabel: '胸椎旋转度 · 腹斜肌',
-      tip: '保持骨盆正对前方不晃动，由胸廓带动单臂向后上方打开转体。',
+      tip: '侧卧屈膝固定骨盆不晃动，上侧手臂画大弧线向对侧打开翻书旋转胸椎。',
       avoidInjuries: ['lowerBack']
     },
     {
       key: 'elbow_wrist_flow',
-      name: '肘腕关节绕环激活',
+      name: '站姿二头与前臂伸展',
       groups: ['biceps', 'triceps'],
       durationSec: 35,
-      repsText: '每方向 12 次',
-      targetLabel: '肘关节 · 腕屈伸肌群',
-      tip: '上臂轻贴体侧固定，做正反方向环绕与掌心上下翻转预热小臂。',
+      repsText: '每侧 12 次',
+      targetLabel: '肱二头肌 · 前臂屈伸肌群',
+      tip: '扶支撑物轻柔外旋肩与前臂，拉伸激活肱二头肌与肘前肌群。',
       avoidInjuries: []
     },
     {
       key: 'triceps_swing',
-      name: '过顶伸展与臂摆激活',
+      name: '过顶三头肌伸展激活',
       groups: ['triceps', 'biceps', 'shoulders'],
       durationSec: 35,
-      repsText: '交替 14 次',
-      targetLabel: '肱三头肌 · 肱二头肌',
-      tip: '上臂贴耳做温和过顶伸展与交错摆臂，为卧推和臂屈伸预热肘部。',
+      repsText: '每侧 20 秒',
+      targetLabel: '肱三头肌长头 · 肩关节',
+      tip: '屈肘将手掌放于上背中央，另一手轻拉肘尖向内上方牵伸，预热三头与肩部。',
       avoidInjuries: ['shoulder', 'elbow']
     },
     {
@@ -1212,12 +1212,12 @@
     },
     {
       key: 'bodyweight_squat_warmup',
-      name: '徒手深蹲与踝背屈',
+      name: '深蹲宽距屈髋激活',
       groups: ['quads', 'glutes_hams', 'calves'],
       durationSec: 40,
-      repsText: '12 次',
-      targetLabel: '膝关节 · 股四头肌 · 髋踝',
-      tip: '脚跟稳踏地面，膝盖顺脚尖方向打开，底部略停 1 秒展开髋关节。',
+      repsText: '10 次',
+      targetLabel: '膝关节 · 髋屈伸 · 腘绳肌',
+      tip: '先深蹲沉髋到底部展开髋膝踝，再双手扶脚尖顺势伸膝抬臀拉展腿后侧。',
       avoidInjuries: ['knee']
     },
     {
@@ -1242,12 +1242,12 @@
     },
     {
       key: 'calf_ankle_rock',
-      name: '动态提踵与踝关节屈伸',
+      name: '扶墙小腿与踝背屈伸展',
       groups: ['calves', 'quads'],
       durationSec: 35,
-      repsText: '16 次',
+      repsText: '每侧 15 秒',
       targetLabel: '腓肠肌 · 踝背屈活动度',
-      tip: '快起慢落充分踮起足跟再轻柔下压伸展跟腱，提高下肢深蹲稳定性。',
+      tip: '前后弓步扶墙，后脚跟稳踩地面，前屈髋膝感受小腿后侧与跟腱深度拉伸。',
       avoidInjuries: []
     },
     {

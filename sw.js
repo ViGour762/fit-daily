@@ -4,7 +4,7 @@
  */
 'use strict';
 
-var CACHE_NAME = 'fitdaily-shell-v1.6.0';
+var CACHE_NAME = 'fitdaily-shell-v1.6.1';
 var PRECACHE = [
   './',
   './index.html',
@@ -81,7 +81,7 @@ self.addEventListener('fetch', function (event) {
   event.respondWith(
     caches.match(req).then(function (cached) {
       var network = fetch(req).then(function (res) {
-        if (res && res.ok) {
+        if (res && res.status === 200) {
           var copy = res.clone();
           caches.open(CACHE_NAME).then(function (cache) { cache.put(req, copy); });
         }

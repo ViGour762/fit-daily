@@ -3402,15 +3402,17 @@ html[data-theme="dark"] .recovery-chip.mg-fatigued { color: #fca5a5; }
   width: 100%;
   border: 1px solid var(--vw-line);
   border-radius: 0.55rem;
-  background: #fff;
+  background: #26282c;
   overflow: hidden;
 }
 
-.pre-warmup-svg {
+.pre-warmup-video {
   display: block;
   width: 100%;
   height: auto;
-  aspect-ratio: 3 / 2;
+  aspect-ratio: 16 / 9;
+  object-fit: cover;
+  background: #26282c;
 }
 
 .pre-warmup-info {
@@ -3439,10 +3441,10 @@ html[data-theme="dark"] .recovery-chip.mg-fatigued { color: #fca5a5; }
 }
 
 .session-warmup-svg {
-  width: min(15rem, 68vw);
+  width: min(18rem, 78vw);
   border: 1px solid var(--vw-line);
   border-radius: var(--vw-r-sm);
-  background: #fff;
+  background: #26282c;
   box-shadow: var(--vw-shadow-md);
   overflow: hidden;
 }

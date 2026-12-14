@@ -515,24 +515,28 @@ check('v1.5 减载周降组数、自适应 TDEE 覆盖、伤病护盾与 AI 行�
   }
 });
 
-check('v1.6 练前动态热身矢量动图全覆盖与沉浸热身跳过直达正式训练', () => {
-  if (!FP.warmup || typeof FP.warmup.svg !== 'function') {
-    throw new Error('FP.warmup.svg 未就绪');
+check('v1.6 练前动态热身 3D 视频全覆盖与沉浸热身跳过直达正式训练', () => {
+  if (!FP.warmup || typeof FP.warmup.media !== 'function') {
+    throw new Error('FP.warmup.media 未就绪');
   }
   FP.core.PRE_WARMUP_LIBRARY.forEach((item) => {
-    const svg = FP.warmup.svg(item.key, item.name);
-    if (svg.indexOf('<svg ') === -1 || svg.indexOf('<animate') === -1) {
-      throw new Error('热身动作缺少动态 SVG 动画：' + item.key);
+    const m = FP.warmup.get(item.key);
+    if (!m || !fs.existsSync(path.join(ROOT, m.video)) || !fs.existsSync(path.join(ROOT, m.poster))) {
+      throw new Error('缺少本地 3D 热身资源：' + item.key);
     }
-    if (svg.indexOf('url(#') !== -1) {
-      throw new Error('热身 SVG 不应依赖 url(#...) 渐变：' + item.key);
+    if (fs.statSync(path.join(ROOT, m.video)).size < 1000 || fs.statSync(path.join(ROOT, m.poster)).size < 1000) {
+      throw new Error('3D 热身资源文件异常过小：' + item.key);
+    }
+    const html = FP.warmup.media(item.key, item.name);
+    if (html.indexOf('<video class="pre-warmup-video"') === -1 || html.indexOf('autoplay loop muted playsinline') === -1 || html.indexOf(m.video) === -1) {
+      throw new Error('热身动作未渲染 3D 循环视频标签：' + item.key);
     }
   });
 
   FP.go('training');
   const tHtml = getEl('trainingContent').innerHTML;
-  if (tHtml.indexOf('练前动态热身') === -1 || tHtml.indexOf('pre-warmup-svg') === -1) {
-    throw new Error('训练页未渲染练前动态热身卡片与动图');
+  if (tHtml.indexOf('练前动态热身') === -1 || tHtml.indexOf('pre-warmup-video') === -1) {
+    throw new Error('训练页未渲染练前动态热身卡片与 3D 视频');
   }
 
   const sessOv = getEl('sessionOverlay');
