@@ -405,8 +405,8 @@ check('sw.js PRECACHE 包含 achievements.js 与 ai.js 且全部文件存在', (
   const swSandbox = { self: { addEventListener: noop } };
   vm.runInContext(swCode, vm.createContext(swSandbox));
   const list = swSandbox.PRECACHE || [];
-  if (list.indexOf('./js/achievements.js') === -1 || list.indexOf('./js/ai.js') === -1) {
-    throw new Error('PRECACHE 缺少 ./js/achievements.js 或 ./js/ai.js');
+  if (list.indexOf('./js/achievements.js') === -1 || list.indexOf('./js/ai.js') === -1 || list.indexOf('./js/warmup.js') === -1) {
+    throw new Error('PRECACHE 缺少 ./js/achievements.js、./js/ai.js 或 ./js/warmup.js');
   }
   list.forEach((item) => {
     if (item === './') return;
@@ -512,6 +512,44 @@ check('v1.5 减载周降组数、自适应 TDEE 覆盖、伤病护盾与 AI 行�
   FP.recalc({ resetEdits: true });
   if (Object.keys(FP.state.injuryBackup).length !== 0) {
     throw new Error('recalc({ resetEdits: true }) 未清空 injuryBackup');
+  }
+});
+
+check('v1.6 练前动态热身矢量动图全覆盖与沉浸热身跳过直达正式训练', () => {
+  if (!FP.warmup || typeof FP.warmup.svg !== 'function') {
+    throw new Error('FP.warmup.svg 未就绪');
+  }
+  FP.core.PRE_WARMUP_LIBRARY.forEach((item) => {
+    const svg = FP.warmup.svg(item.key, item.name);
+    if (svg.indexOf('<svg ') === -1 || svg.indexOf('<animate') === -1) {
+      throw new Error('热身动作缺少动态 SVG 动画：' + item.key);
+    }
+    if (svg.indexOf('url(#') !== -1) {
+      throw new Error('热身 SVG 不应依赖 url(#...) 渐变：' + item.key);
+    }
+  });
+
+  FP.go('training');
+  const tHtml = getEl('trainingContent').innerHTML;
+  if (tHtml.indexOf('练前动态热身') === -1 || tHtml.indexOf('pre-warmup-svg') === -1) {
+    throw new Error('训练页未渲染练前动态热身卡片与动图');
+  }
+
+  const sessOv = getEl('sessionOverlay');
+  const wSvg = getEl('sessionWarmupSvg');
+  const gif = getEl('sessionGif');
+  const skipWarmupBtn = getEl('sessionSkipWarmupBtn');
+  FP.training.openSession(0);
+  if (sessOv.hidden !== false || wSvg.hidden !== false || gif.hidden !== true || skipWarmupBtn.hidden !== false) {
+    throw new Error('正常开始训练未正确进入练前热身引导阶段');
+  }
+  skipWarmupBtn._handlers.click.forEach((fn) => fn());
+  if (wSvg.hidden !== true || gif.hidden !== false || skipWarmupBtn.hidden !== true) {
+    throw new Error('点击跳过热身未切换到第 1 个正式训练动作');
+  }
+  getEl('sessionClose')._handlers.click.forEach((fn) => fn());
+  if (sessOv.hidden !== true) {
+    throw new Error('关闭训练浮层失败');
   }
 });
 

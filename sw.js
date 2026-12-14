@@ -4,7 +4,7 @@
  */
 'use strict';
 
-var CACHE_NAME = 'fitdaily-shell-v1.5.0';
+var CACHE_NAME = 'fitdaily-shell-v1.6.0';
 var PRECACHE = [
   './',
   './index.html',
@@ -14,6 +14,7 @@ var PRECACHE = [
   './js/data.js',
   './js/nutrition.js',
   './js/core.js',
+  './js/warmup.js',
   './js/training.js',
   './js/diet.js',
   './js/weight.js',

@@ -618,6 +618,49 @@ test('审计回归：自适应 TDEE 不自激、热量银行触底不虚增且�
   assert.strictEqual(mathHtml.indexOf('<em>'), -1, '乘号公式不应触发斜体：' + mathHtml);
 });
 
+test('练前动态热身库覆盖 9 大肌群并按推/拉/腿与伤病护盾精准匹配', () => {
+  assert.ok(Array.isArray(core.PRE_WARMUP_LIBRARY) && core.PRE_WARMUP_LIBRARY.length >= 15);
+  const allGroups = {};
+  core.PRE_WARMUP_LIBRARY.forEach((item) => {
+    assert.ok(item.key && item.name && item.durationSec > 0);
+    item.groups.forEach((g) => { allGroups[g] = true; });
+  });
+  ['chest', 'back', 'shoulders', 'biceps', 'triceps', 'quads', 'glutes_hams', 'calves', 'core'].forEach((g) => {
+    assert.ok(allGroups[g], '热身库缺少肌群覆盖：' + g);
+  });
+
+  const pushDay = {
+    title: '推日（胸·肩·三头）',
+    exercises: [
+      { name: '杠铃卧推', group: 'chest', sets: 4 },
+      { name: '哑铃推举', group: 'shoulders', sets: 3 },
+      { name: '绳索下压', group: 'triceps', sets: 3 }
+    ]
+  };
+  const pushRes = core.buildPreWarmup(pushDay);
+  assert.ok(pushRes.items.length >= 3 && pushRes.items.length <= 4);
+  assert.strictEqual(pushRes.groups[0], 'chest');
+  assert.ok(pushRes.items.some((it) => it.groups.indexOf('chest') !== -1), '推日应匹配胸部热身动作');
+  assert.ok(pushRes.items.some((it) => it.groups.indexOf('shoulders') !== -1), '推日应匹配肩部热身动作');
+
+  const legDay = {
+    title: '腿日',
+    exercises: [
+      { name: '杠铃深蹲', group: 'quads', sets: 4 },
+      { name: '罗马尼亚硬拉', group: 'glutes_hams', sets: 3 },
+      { name: '提踵', group: 'calves', sets: 3 }
+    ]
+  };
+  const legRes = core.buildPreWarmup(legDay);
+  assert.ok(legRes.items.some((it) => it.groups.indexOf('quads') !== -1), '腿日应匹配下肢热身动作');
+  assert.ok(!legRes.items.some((it) => it.key === 'arm_circles'), '纯下肢日不应优先推荐绕肩');
+
+  // 伤病避雷：勾选 knee + wrist 时应自动避开深蹲热身/俯卧撑/猫牛/世界最伟大拉伸等高负荷关节动作
+  const safeLeg = core.buildPreWarmup(legDay, { injuries: ['knee', 'wrist'] });
+  assert.strictEqual(safeLeg.filteredByInjury, true);
+  assert.ok(!safeLeg.items.some((it) => it.avoidInjuries.indexOf('knee') !== -1), '膝盖不适时不应推荐徒手深蹲等伤膝热身');
+});
+
 console.log('\n----------------------------------------');
 console.log('通过 ' + passed + ' 项，失败 ' + failed + ' 项');
 if (failed > 0) process.exitCode = 1;

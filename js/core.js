@@ -1105,6 +1105,293 @@
     return '';
   }
 
+  /* ------------------------------------------------------------------ *
+   * 练前动态热身库与肌群自动匹配
+   * ------------------------------------------------------------------ */
+
+  var PRE_WARMUP_LIBRARY = [
+    {
+      key: 'arm_circles',
+      name: '大臂画圈绕肩',
+      groups: ['shoulders', 'chest', 'back'],
+      durationSec: 35,
+      repsText: '前后各 12 圈',
+      targetLabel: '肩袖肌群 · 胸肩前束',
+      tip: '沉肩收腹，由小圈到大圈均匀润滑肩关节囊，避免耸肩借力。',
+      avoidInjuries: []
+    },
+    {
+      key: 'chest_opener',
+      name: '动态扩胸夹背',
+      groups: ['chest', 'shoulders', 'back'],
+      durationSec: 35,
+      repsText: '15 次',
+      targetLabel: '胸大肌 · 上背菱形肌',
+      tip: '手臂水平外展到极限时轻夹肩胛骨，回抱时放松胸肩前侧。',
+      avoidInjuries: []
+    },
+    {
+      key: 'scapular_pushup',
+      name: '肩胛俯卧撑激活',
+      groups: ['chest', 'shoulders', 'triceps', 'core'],
+      durationSec: 35,
+      repsText: '12 次',
+      targetLabel: '前锯肌 · 肩胛稳定性',
+      tip: '双肘保持伸直锁定，仅做肩胛骨主动前引推高与回缩下沉。',
+      avoidInjuries: ['wrist', 'shoulder']
+    },
+    {
+      key: 'wall_slide',
+      name: '站姿 W-Y 滑举',
+      groups: ['shoulders', 'back'],
+      durationSec: 40,
+      repsText: '12 次',
+      targetLabel: '中下斜方肌 · 外旋肌群',
+      tip: '沉肩贴紧假想墙面，手肘与腕背向上滑动至 Y 字，收紧核心不顶腰。',
+      avoidInjuries: []
+    },
+    {
+      key: 'cat_cow',
+      name: '猫牛式胸椎伸展',
+      groups: ['back', 'core'],
+      durationSec: 40,
+      repsText: '10 组呼吸',
+      targetLabel: '胸椎灵活性 · 竖脊肌',
+      tip: '呼气弓背向上推开肩胛，吸气逐节延展胸椎，动作柔和配合呼吸。',
+      avoidInjuries: ['wrist']
+    },
+    {
+      key: 'band_pull_apart',
+      name: '徒手水平外展夹背',
+      groups: ['back', 'shoulders'],
+      durationSec: 35,
+      repsText: '15 次',
+      targetLabel: '三角肌后束 · 中背肌群',
+      tip: '掌心相对平举双臂向两侧打开，感受两侧肩胛骨向脊柱中心靠拢。',
+      avoidInjuries: []
+    },
+    {
+      key: 'thoracic_rotation',
+      name: '站姿胸椎旋转',
+      groups: ['back', 'chest', 'core'],
+      durationSec: 40,
+      repsText: '每侧 8 次',
+      targetLabel: '胸椎旋转度 · 腹斜肌',
+      tip: '保持骨盆正对前方不晃动，由胸廓带动单臂向后上方打开转体。',
+      avoidInjuries: ['lowerBack']
+    },
+    {
+      key: 'elbow_wrist_flow',
+      name: '肘腕关节绕环激活',
+      groups: ['biceps', 'triceps'],
+      durationSec: 35,
+      repsText: '每方向 12 次',
+      targetLabel: '肘关节 · 腕屈伸肌群',
+      tip: '上臂轻贴体侧固定，做正反方向环绕与掌心上下翻转预热小臂。',
+      avoidInjuries: []
+    },
+    {
+      key: 'triceps_swing',
+      name: '过顶伸展与臂摆激活',
+      groups: ['triceps', 'biceps', 'shoulders'],
+      durationSec: 35,
+      repsText: '交替 14 次',
+      targetLabel: '肱三头肌 · 肱二头肌',
+      tip: '上臂贴耳做温和过顶伸展与交错摆臂，为卧推和臂屈伸预热肘部。',
+      avoidInjuries: ['shoulder', 'elbow']
+    },
+    {
+      key: 'leg_swings',
+      name: '扶墙前后动态摆腿',
+      groups: ['quads', 'glutes_hams'],
+      durationSec: 40,
+      repsText: '每侧 12 次',
+      targetLabel: '髋屈肌 · 腘绳肌',
+      tip: '核心微绷稳住腰椎，仅用髋关节带动直腿轻快摆动，由低幅度逐步放大。',
+      avoidInjuries: ['lowerBack']
+    },
+    {
+      key: 'bodyweight_squat_warmup',
+      name: '徒手深蹲与踝背屈',
+      groups: ['quads', 'glutes_hams', 'calves'],
+      durationSec: 40,
+      repsText: '12 次',
+      targetLabel: '膝关节 · 股四头肌 · 髋踝',
+      tip: '脚跟稳踏地面，膝盖顺脚尖方向打开，底部略停 1 秒展开髋关节。',
+      avoidInjuries: ['knee']
+    },
+    {
+      key: 'glute_bridge_warmup',
+      name: '动态臀桥激活',
+      groups: ['glutes_hams', 'core'],
+      durationSec: 40,
+      repsText: '15 次',
+      targetLabel: '臀大肌 · 骨盆稳定核心',
+      tip: '脚跟发力推起骨盆至肩髋膝成直线，顶峰收缩臀部 1 秒后缓放。',
+      avoidInjuries: []
+    },
+    {
+      key: 'worlds_greatest_stretch',
+      name: '世界最伟大拉伸动态版',
+      groups: ['quads', 'glutes_hams', 'back', 'core'],
+      durationSec: 45,
+      repsText: '每侧 6 次',
+      targetLabel: '髋屈伸 · 腘绳肌 · 胸椎',
+      tip: '弓步下沉手撑地，内侧手肘下探再向天花板旋转打开胸廓。',
+      avoidInjuries: ['knee', 'wrist']
+    },
+    {
+      key: 'calf_ankle_rock',
+      name: '动态提踵与踝关节屈伸',
+      groups: ['calves', 'quads'],
+      durationSec: 35,
+      repsText: '16 次',
+      targetLabel: '腓肠肌 · 踝背屈活动度',
+      tip: '快起慢落充分踮起足跟再轻柔下压伸展跟腱，提高下肢深蹲稳定性。',
+      avoidInjuries: []
+    },
+    {
+      key: 'dead_bug_warmup',
+      name: '死虫式核心预激活',
+      groups: ['core'],
+      durationSec: 40,
+      repsText: '交替 12 次',
+      targetLabel: '腹横肌 · 骨盆抗伸展',
+      tip: '下背始终轻压垫面不拱起，吐气时对侧手脚同步缓慢下放并收回。',
+      avoidInjuries: []
+    }
+  ];
+
+  function hasInjuryConflict(item, injuries) {
+    if (!item || !Array.isArray(item.avoidInjuries) || !item.avoidInjuries.length) return false;
+    if (!Array.isArray(injuries) || !injuries.length) return false;
+    for (var i = 0; i < item.avoidInjuries.length; i++) {
+      if (injuries.indexOf(item.avoidInjuries[i]) !== -1) return true;
+    }
+    return false;
+  }
+
+  function cloneWarmupItem(item) {
+    return {
+      key: item.key,
+      name: item.name,
+      groups: item.groups.slice(),
+      durationSec: item.durationSec,
+      repsText: item.repsText,
+      targetLabel: item.targetLabel,
+      tip: item.tip,
+      avoidInjuries: item.avoidInjuries.slice()
+    };
+  }
+
+  /** 根据训练日动作自动匹配练前动态热身（3–4 个动作，避开勾选的不适关节） */
+  function buildPreWarmup(day, opts) {
+    opts = opts || {};
+    var injuries = Array.isArray(opts.injuries) ? opts.injuries : [];
+    var exercises = (day && Array.isArray(day.exercises)) ? day.exercises : [];
+
+    var groupWeights = {};
+    exercises.forEach(function (ex) {
+      var g = inferGroupFromText(ex);
+      if (!g) return;
+      var w = Math.max(1, toNum(ex && ex.sets, 3));
+      groupWeights[g] = (groupWeights[g] || 0) + w;
+    });
+
+    var activeGroups = Object.keys(groupWeights).sort(function (a, b) {
+      return groupWeights[b] - groupWeights[a];
+    });
+
+    var safePool = PRE_WARMUP_LIBRARY.filter(function (item) {
+      return !hasInjuryConflict(item, injuries);
+    });
+    var filteredByInjury = safePool.length < PRE_WARMUP_LIBRARY.length;
+
+    // 极端多伤病兜底：若安全池不足 3 个，按冲突数量最少补齐
+    if (safePool.length < 3) {
+      var fallbackSorted = PRE_WARMUP_LIBRARY.slice().sort(function (a, b) {
+        var ca = (a.avoidInjuries || []).filter(function (z) { return injuries.indexOf(z) !== -1; }).length;
+        var cb = (b.avoidInjuries || []).filter(function (z) { return injuries.indexOf(z) !== -1; }).length;
+        return ca - cb;
+      });
+      fallbackSorted.forEach(function (item) {
+        if (safePool.length < 3 && safePool.indexOf(item) === -1) safePool.push(item);
+      });
+    }
+
+    var targetCount = opts.maxItems
+      ? clamp(Math.round(toNum(opts.maxItems, 4)), 1, 6)
+      : (activeGroups.length <= 1 ? 3 : 4);
+    targetCount = Math.min(targetCount, safePool.length);
+
+    var selected = [];
+    if (!activeGroups.length) {
+      var generalKeys = ['arm_circles', 'cat_cow', 'glute_bridge_warmup', 'dead_bug_warmup'];
+      generalKeys.forEach(function (k) {
+        if (selected.length >= targetCount) return;
+        for (var i = 0; i < safePool.length; i++) {
+          if (safePool[i].key === k && selected.indexOf(safePool[i]) === -1) {
+            selected.push(safePool[i]);
+            break;
+          }
+        }
+      });
+      safePool.forEach(function (item) {
+        if (selected.length < targetCount && selected.indexOf(item) === -1) selected.push(item);
+      });
+    } else {
+      var covered = {};
+      var primaryGroup = activeGroups[0];
+      while (selected.length < targetCount) {
+        var bestItem = null;
+        var bestScore = -Infinity;
+        for (var j = 0; j < safePool.length; j++) {
+          var cand = safePool[j];
+          if (selected.indexOf(cand) !== -1) continue;
+          var score = 0;
+          var matchesToday = 0;
+          for (var k = 0; k < cand.groups.length; k++) {
+            var cg = cand.groups[k];
+            if (groupWeights[cg]) {
+              matchesToday++;
+              score += Math.min(6, groupWeights[cg] * 0.45);
+              if (!covered[cg]) score += 4;
+            }
+          }
+          if (cand.groups[0] === primaryGroup) score += 3;
+          if (matchesToday === 0) score -= 5;
+          // 次序稳定性偏好
+          score -= j * 0.01;
+          if (score > bestScore) {
+            bestScore = score;
+            bestItem = cand;
+          }
+        }
+        if (!bestItem) break;
+        selected.push(bestItem);
+        bestItem.groups.forEach(function (g) {
+          if (groupWeights[g]) covered[g] = true;
+        });
+      }
+    }
+
+    var items = selected.map(cloneWarmupItem);
+    var totalSec = items.reduce(function (sum, it) { return sum + (it.durationSec || 35); }, 0);
+    var totalMinutes = Math.max(2, Math.round((totalSec + items.length * 10) / 60));
+    var groupsLabel = activeGroups.length
+      ? activeGroups.slice(0, 4).map(function (g) { return MUSCLE_GROUP_NAMES[g] || g; }).join(' · ')
+      : '全身关节综合激活';
+
+    return {
+      items: items,
+      groups: activeGroups,
+      groupsLabel: groupsLabel,
+      totalSec: totalSec,
+      totalMinutes: totalMinutes,
+      filteredByInjury: filteredByInjury
+    };
+  }
+
   /** 根据最近 7 天训练记录计算 9 大肌群实时恢复度（0-100%） */
   function calcMuscleRecovery(sessions, nowMs) {
     var now = isFinite(nowMs) ? nowMs : Date.now();
@@ -2439,7 +2726,7 @@
   }
 
   var core = {
-    version: '1.5.0',
+    version: '1.6.0',
     ACTIVITY: ACTIVITY,
     GOALS: GOALS,
     EXPERIENCE: EXPERIENCE,
@@ -2525,7 +2812,9 @@
     calcAdaptiveTdee: calcAdaptiveTdee,
     solveMacroPuzzle: solveMacroPuzzle,
     calcMealLogSummary: calcMealLogSummary,
-    parseAiActions: parseAiActions
+    parseAiActions: parseAiActions,
+    PRE_WARMUP_LIBRARY: PRE_WARMUP_LIBRARY,
+    buildPreWarmup: buildPreWarmup
   };
 
   FP.core = core;

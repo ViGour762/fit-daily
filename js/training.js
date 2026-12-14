@@ -599,6 +599,50 @@
       '</tr>';
   }
 
+  function renderWarmupGraphic(key, label) {
+    if (FP.warmup && typeof FP.warmup.svg === 'function') {
+      try { return FP.warmup.svg(key, label); } catch (e) { /* 兜底 */ }
+    }
+    var fb = placeholderSvg(label || '动态热身');
+    return '<img class="demo-img" src="' + esc(fb) + '" alt="' + esc(label || '动态热身') + '">';
+  }
+
+  function preWarmupBoxHtml(day, dayIndex) {
+    var c = coreRef();
+    if (!day || !day.exercises || !day.exercises.length || typeof c.buildPreWarmup !== 'function') return '';
+    var st = state();
+    var injuries = Array.isArray(st.injuries) ? st.injuries : [];
+    var plan = c.buildPreWarmup(day, { injuries: injuries });
+    if (!plan || !plan.items || !plan.items.length) return '';
+
+    var cards = plan.items.map(function (item) {
+      return '<div class="pre-warmup-item">' +
+        '<div class="pre-warmup-anim">' + renderWarmupGraphic(item.key, item.name) + '</div>' +
+        '<div class="pre-warmup-info">' +
+          '<div class="pre-warmup-title">' + esc(item.name) + '</div>' +
+          '<div class="pre-warmup-meta">' + esc(item.repsText) + ' · ' + esc(item.durationSec + ' 秒') + ' · ' + esc(item.targetLabel) + '</div>' +
+          '<p class="pre-warmup-tip">' + esc(item.tip) + '</p>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+
+    var injNote = plan.filteredByInjury
+      ? '<p class="pre-warmup-note">🛡 已根据当前伤病避雷护盾自动避开不适关节高负荷热身动作。</p>'
+      : '';
+
+    return '<details class="pre-warmup-box" data-day="' + dayIndex + '">' +
+      '<summary class="pre-warmup-sum">' +
+        '<span>🔥 练前动态热身</span>' +
+        '<span class="pre-warmup-badge">约 ' + num(plan.totalMinutes) + ' 分钟 · ' + num(plan.items.length) + ' 动作</span>' +
+        '<span class="pre-warmup-sub">已匹配：' + esc(plan.groupsLabel) + '</span>' +
+      '</summary>' +
+      '<div class="pre-warmup-body">' +
+        injNote +
+        '<div class="pre-warmup-grid">' + cards + '</div>' +
+      '</div>' +
+    '</details>';
+  }
+
   function dayCardHtml(day, dayIndex) {
     var open = isExpanded(dayIndex);
     var html = '<article ' + clsAttr('day-card' + (open ? ' is-open' : '')) + ' data-day="' + dayIndex + '">';
@@ -619,6 +663,7 @@
     if (!day.exercises || !day.exercises.length) {
       html += '<div class="empty">当天的动作都被删除了，重新生成计划可以恢复。</div>';
     } else {
+      html += preWarmupBoxHtml(day, dayIndex);
       html += '<div class="table-wrap"><table>' + tableHeadHtml() + '<tbody>';
       day.exercises.forEach(function (ex, i) { html += exerciseRowHtml(ex, i); });
       html += '</tbody></table></div>';
@@ -1433,6 +1478,15 @@
     var day = options.customDay || (prog && prog[dayIndex]);
     if (!day) { toast('找不到当天的训练安排，请重新生成计划', true); return; }
     if (!day.exercises || !day.exercises.length) { toast('这一天没有可训练的动作', true); return; }
+
+    var c = coreRef();
+    var st = state();
+    var preWarmup = (!options.express && !options.skipWarmup && typeof c.buildPreWarmup === 'function')
+      ? c.buildPreWarmup(day, { injuries: Array.isArray(st.injuries) ? st.injuries : [] })
+      : null;
+    var hasWarmup = !!(preWarmup && Array.isArray(preWarmup.items) && preWarmup.items.length);
+    var firstDur = hasWarmup ? (preWarmup.items[0].durationSec || 35) : 0;
+
     S.session = {
       dayIndex: dayIndex,
       dayTitle: (options.express ? '⚡ 保底 · ' : '') + day.title,
@@ -1443,12 +1497,19 @@
       logs: day.exercises.map(function () { return []; }),
       currentRir: 'good',
       currentAdvice: null,
+      preWarmup: preWarmup,
+      inWarmup: hasWarmup,
+      warmupIdx: 0,
+      warmupTimerRunning: false,
+      warmupTimerLeft: firstDur,
+      warmupTimerEnd: 0,
       resting: false,
       restEnd: 0,
       restTotal: 0,
       startedAt: Date.now()
     };
     S.plateOpen = false;
+    stopTempo();
     var swapPanel = getEl('sessionSwapPanel');
     if (swapPanel) swapPanel.hidden = true;
     loadExerciseDefaults(0);
@@ -1458,6 +1519,34 @@
     renderSession();
     var doneBtn = getEl('sessionDoneBtn');
     if (doneBtn && doneBtn.focus) { try { doneBtn.focus(); } catch (e) { /* 忽略 */ } }
+  }
+
+  function exitPreWarmup(skipped) {
+    var s = S.session;
+    if (!s || !s.inWarmup) return;
+    s.inWarmup = false;
+    s.warmupTimerRunning = false;
+    s.warmupTimerEnd = 0;
+    loadExerciseDefaults(0);
+    renderSession();
+    toast(skipped ? '已跳过练前热身，直接进入正式训练' : '热身完成，开始正式训练');
+  }
+
+  function toggleWarmupTimer() {
+    var s = S.session;
+    if (!s || !s.inWarmup || !s.preWarmup) return;
+    var item = s.preWarmup.items[s.warmupIdx];
+    var defSec = (item && item.durationSec) || 35;
+    if (s.warmupTimerRunning) {
+      s.warmupTimerLeft = Math.max(0, Math.ceil((s.warmupTimerEnd - Date.now()) / 1000));
+      s.warmupTimerRunning = false;
+    } else {
+      if (!s.warmupTimerLeft || s.warmupTimerLeft <= 0) s.warmupTimerLeft = defSec;
+      s.warmupTimerEnd = Date.now() + s.warmupTimerLeft * 1000;
+      s.warmupTimerRunning = true;
+      ensureAudio();
+    }
+    renderSession();
   }
 
   function startExpress(dayIndex) {
@@ -1482,12 +1571,92 @@
     img.setAttribute('src', d.img || d.demo || fb);
   }
 
+  function renderWarmupSession() {
+    var s = S.session;
+    if (!s || !s.preWarmup || !s.preWarmup.items) return false;
+    var items = s.preWarmup.items;
+    var item = items[s.warmupIdx];
+    if (!item) { exitPreWarmup(false); return true; }
+
+    var isLast = s.warmupIdx >= items.length - 1;
+    var leftSec = s.warmupTimerRunning
+      ? Math.max(0, Math.ceil((s.warmupTimerEnd - Date.now()) / 1000))
+      : Math.max(0, toNum(s.warmupTimerLeft, item.durationSec || 35));
+
+    text(getEl('sessionDayTitle'), 'Day ' + (s.dayIndex + 1) + ' · ' + s.dayTitle + ' · 练前热身');
+    text(getEl('sessionProgress'), '热身 ' + (s.warmupIdx + 1) + ' / ' + items.length + ' · ' + (s.preWarmup.groupsLabel || ''));
+    text(getEl('sessionExerciseName'), item.name);
+    text(getEl('sessionMeta'), item.tip || '');
+    text(getEl('sessionSetInfo'), [item.targetLabel, item.repsText].filter(Boolean).join(' · '));
+
+    var swapBtn = getEl('sessionSwapBtn');
+    var coachBar = getEl('sessionCoachBar');
+    var swapPanel = getEl('sessionSwapPanel');
+    var gif = getEl('sessionGif');
+    var wSvg = getEl('sessionWarmupSvg');
+    var wTimer = getEl('sessionWarmupTimer');
+    var wClock = getEl('sessionWarmupClock');
+    var wBtn = getEl('sessionWarmupTimerBtn');
+    var advice = getEl('sessionAdvice');
+    var warmupWrap = getEl('sessionWarmup');
+    var loadRow = getEl('sessionLoadRow');
+    var platePanel = getEl('sessionPlatePanel');
+    var rest = getEl('sessionRest');
+    var doneBtn = getEl('sessionDoneBtn');
+    var skipWarmupBtn = getEl('sessionSkipWarmupBtn');
+    var skipBtn = getEl('sessionSkipBtn');
+    var undoBtn = getEl('sessionUndoBtn');
+
+    stopTempo();
+    if (swapBtn) swapBtn.hidden = true;
+    if (coachBar) coachBar.hidden = true;
+    if (swapPanel) swapPanel.hidden = true;
+    if (gif) gif.hidden = true;
+    if (wSvg) {
+      wSvg.hidden = false;
+      wSvg.innerHTML = renderWarmupGraphic(item.key, item.name);
+    }
+    if (wTimer) wTimer.hidden = false;
+    if (wClock) text(wClock, fmtClock(leftSec));
+    if (wBtn) text(wBtn, s.warmupTimerRunning ? '暂停倒计时' : ('开始 ' + (item.durationSec || 35) + 's 倒计时'));
+    if (advice) advice.hidden = true;
+    if (warmupWrap) warmupWrap.hidden = true;
+    if (loadRow) loadRow.hidden = true;
+    if (platePanel) platePanel.hidden = true;
+    if (rest) rest.hidden = true;
+    if (skipBtn) skipBtn.hidden = true;
+    if (undoBtn) undoBtn.hidden = true;
+    if (skipWarmupBtn) skipWarmupBtn.hidden = false;
+    if (doneBtn) {
+      doneBtn.hidden = false;
+      doneBtn.textContent = isLast ? '热身完成，开始正式训练 →' : '下一个热身 →';
+    }
+    if (s.warmupTimerRunning) ensureTicker();
+    else stopTickerIfIdle();
+    return true;
+  }
+
   function renderSession() {
     var s = S.session;
     if (!s) return;
+    if (s.inWarmup && renderWarmupSession()) return;
+
     var ex = s.exercises[s.exIdx];
     if (!ex) { finishSession(false); return; }
     var done = s.done[s.exIdx] || 0;
+    var swapBtn = getEl('sessionSwapBtn');
+    var coachBar = getEl('sessionCoachBar');
+    var gif = getEl('sessionGif');
+    var wSvg = getEl('sessionWarmupSvg');
+    var wTimer = getEl('sessionWarmupTimer');
+    var skipWarmupBtn = getEl('sessionSkipWarmupBtn');
+    if (swapBtn) swapBtn.hidden = false;
+    if (coachBar) coachBar.hidden = false;
+    if (gif) gif.hidden = false;
+    if (wSvg) { wSvg.hidden = true; wSvg.innerHTML = ''; }
+    if (wTimer) wTimer.hidden = true;
+    if (skipWarmupBtn) skipWarmupBtn.hidden = true;
+
     text(getEl('sessionDayTitle'), 'Day ' + (s.dayIndex + 1) + ' · ' + s.dayTitle);
     text(getEl('sessionProgress'), '动作 ' + (s.exIdx + 1) + ' / ' + s.exercises.length);
     text(getEl('sessionExerciseName'), ex.name);
@@ -1512,7 +1681,10 @@
     var skipBtn = getEl('sessionSkipBtn');
     var undoBtn = getEl('sessionUndoBtn');
     var loadRow = getEl('sessionLoadRow');
-    if (doneBtn) doneBtn.hidden = !!s.resting;
+    if (doneBtn) {
+      doneBtn.textContent = '完成本组 ✓';
+      doneBtn.hidden = !!s.resting;
+    }
     if (skipBtn) skipBtn.hidden = !s.resting;
     if (undoBtn) undoBtn.hidden = totalDone <= 0;
     if (loadRow) loadRow.hidden = !!s.resting;
@@ -1534,6 +1706,19 @@
   function sessionDone() {
     var s = S.session;
     if (!s) return;
+    if (s.inWarmup && s.preWarmup && Array.isArray(s.preWarmup.items)) {
+      s.warmupTimerRunning = false;
+      s.warmupTimerEnd = 0;
+      if (s.warmupIdx + 1 < s.preWarmup.items.length) {
+        s.warmupIdx += 1;
+        var nextItem = s.preWarmup.items[s.warmupIdx];
+        s.warmupTimerLeft = (nextItem && nextItem.durationSec) || 35;
+        renderSession();
+      } else {
+        exitPreWarmup(false);
+      }
+      return;
+    }
     if (s.resting) { sessionSkip(); return; }
     var ex = s.exercises[s.exIdx];
     var inp = readSessionInputs(ex);
@@ -1780,7 +1965,8 @@
 
   function stopTickerIfIdle() {
     var resting = !!(S.session && S.session.resting);
-    if (S.timer.running || resting) return;
+    var warmupTicking = !!(S.session && S.session.inWarmup && S.session.warmupTimerRunning);
+    if (S.timer.running || resting || warmupTicking) return;
     if (S.ticker) {
       root.clearInterval(S.ticker);
       S.ticker = null;
@@ -1803,6 +1989,19 @@
       }
     }
     var s = S.session;
+    if (s && s.inWarmup && s.warmupTimerRunning) {
+      var wLeft = Math.ceil((s.warmupTimerEnd - Date.now()) / 1000);
+      if (wLeft <= 0) {
+        s.warmupTimerRunning = false;
+        s.warmupTimerLeft = 0;
+        renderSession();
+        beep();
+        toast('当前热身计时结束，可进入下一项');
+      } else {
+        s.warmupTimerLeft = wLeft;
+        text(getEl('sessionWarmupClock'), fmtClock(wLeft));
+      }
+    }
     if (s && s.resting) {
       var rest = Math.ceil((s.restEnd - Date.now()) / 1000);
       if (rest <= 0) {
@@ -2298,6 +2497,10 @@
       });
       var done = getEl('sessionDoneBtn');
       if (done) done.addEventListener('click', sessionDone);
+      var skipWarmup = getEl('sessionSkipWarmupBtn');
+      if (skipWarmup) skipWarmup.addEventListener('click', function () { exitPreWarmup(true); });
+      var warmupTimerBtn = getEl('sessionWarmupTimerBtn');
+      if (warmupTimerBtn) warmupTimerBtn.addEventListener('click', toggleWarmupTimer);
       var skip = getEl('sessionSkipBtn');
       if (skip) skip.addEventListener('click', sessionSkip);
       var undo = getEl('sessionUndoBtn');
@@ -2543,6 +2746,7 @@
   FP.training = {
     init: init,
     render: render,
+    openSession: openSession,
     startExpress: startExpress
   };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -1528,6 +1528,11 @@ html[data-theme="dark"] .setting-row.danger .setting-label {
 /* 业务浮层内的 hidden 安全网：JS 用 hidden 属性显隐，
    若通用类（.btn 等）设置了 display，需要这条兜底。 */
 .session-rest[hidden],
+.session-warmup-svg[hidden],
+.session-warmup-timer[hidden],
+.session-coach-bar[hidden],
+.session-gif > [hidden],
+.session-ex-head > [hidden],
 .session-actions > [hidden],
 .edit-actions > [hidden],
 .timer-actions > [hidden] {
@@ -3307,7 +3312,164 @@ html[data-theme="dark"] .recovery-chip.mg-fatigued { color: #fca5a5; }
   gap: 0.35rem;
 }
 
+/* 7. 练前动态热身系统（折叠卡 + 矢量动图网格 + 沉浸引导） */
+.pre-warmup-box {
+  margin: 0.65rem 0 0.85rem;
+  border: 1px solid var(--vw-line);
+  border-radius: var(--vw-r-sm);
+  background: var(--vw-glass-inset);
+  overflow: hidden;
+}
+
+.pre-warmup-sum {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.6rem;
+  padding: 0.68rem 0.9rem;
+  cursor: pointer;
+  list-style: none;
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--vw-text);
+}
+
+.pre-warmup-sum::-webkit-details-marker {
+  display: none;
+}
+
+.pre-warmup-sum::after {
+  content: "▾";
+  margin-left: auto;
+  color: var(--vw-text-3);
+  font-size: 0.85rem;
+  transition: transform 0.2s ease;
+}
+
+.pre-warmup-box[open] > .pre-warmup-sum::after {
+  transform: rotate(180deg);
+}
+
+.pre-warmup-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.14rem 0.55rem;
+  border-radius: var(--vw-pill);
+  background: var(--vw-grad-soft);
+  color: var(--vw-accent-ink);
+  font-size: 0.74rem;
+  font-weight: 700;
+}
+
+.pre-warmup-sub {
+  font-size: 0.76rem;
+  font-weight: 500;
+  color: var(--vw-text-3);
+}
+
+.pre-warmup-body {
+  padding: 0.15rem 0.9rem 0.9rem;
+  border-top: 1px solid var(--vw-line);
+}
+
+.pre-warmup-note {
+  margin: 0.55rem 0 0;
+  font-size: 0.76rem;
+  color: var(--vw-accent-ink);
+}
+
+.pre-warmup-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr));
+  gap: 0.65rem;
+  margin-top: 0.65rem;
+}
+
+.pre-warmup-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.6rem;
+  border: 1px solid var(--vw-line);
+  border-radius: var(--vw-r-sm);
+  background: var(--vw-surface);
+}
+
+.pre-warmup-anim {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  border: 1px solid var(--vw-line);
+  border-radius: 0.55rem;
+  background: #fff;
+  overflow: hidden;
+}
+
+.pre-warmup-svg {
+  display: block;
+  width: 100%;
+  height: auto;
+  aspect-ratio: 3 / 2;
+}
+
+.pre-warmup-info {
+  display: flex;
+  flex-direction: column;
+  gap: 0.22rem;
+}
+
+.pre-warmup-title {
+  font-size: 0.88rem;
+  font-weight: 750;
+  color: var(--vw-text);
+}
+
+.pre-warmup-meta {
+  font-size: 0.74rem;
+  font-weight: 600;
+  color: var(--vw-accent-ink);
+}
+
+.pre-warmup-tip {
+  margin: 0;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--vw-text-3);
+}
+
+.session-warmup-svg {
+  width: min(15rem, 68vw);
+  border: 1px solid var(--vw-line);
+  border-radius: var(--vw-r-sm);
+  background: #fff;
+  box-shadow: var(--vw-shadow-md);
+  overflow: hidden;
+}
+
+.session-warmup-timer {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.65rem;
+  padding: 0.4rem 0.85rem;
+  border: 1px solid rgba(99, 102, 241, 0.22);
+  border-radius: var(--vw-pill);
+  background: var(--vw-grad-soft);
+}
+
+.session-warmup-clock {
+  font-size: 1.15rem;
+  font-weight: 800;
+  color: var(--vw-accent-ink);
+  font-variant-numeric: tabular-nums;
+}
+
 @media (max-width: 34rem) {
+  .pre-warmup-grid {
+    grid-template-columns: 1fr;
+  }
+
   .recovery-body-grid {
     grid-template-columns: 1fr;
   }
