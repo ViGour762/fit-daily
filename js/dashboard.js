@@ -78,15 +78,19 @@
       '</div>';
   }
 
-  function kcalCard(plan) {
+  function kcalCard(plan, todayNut) {
+    var tn = todayNut || plan;
     var delta = plan.delta;
     var foot = delta === 0
       ? '与维持热量持平'
       : '比维持' + (delta < 0 ? '低 ' : '高 ') + Math.abs(delta) + ' kcal · ' + plan.adjust + '% ' + (delta < 0 ? '缺口' : '盈余');
+    if (todayNut && todayNut.hasAdjustment) {
+      foot = '基础 ' + num(plan.target) + ' kcal · ' + (todayNut.badges || []).join(' · ');
+    }
     return '' +
       '<div class="kpi glass-card kpi-kcal">' +
         '<div class="kpi-top"><span class="kpi-label">每日目标热量</span><span class="kpi-ico" aria-hidden="true">🔥</span></div>' +
-        '<div class="kpi-value">' + num(plan.target) + '<span class="kpi-unit">kcal</span></div>' +
+        '<div class="kpi-value">' + num(tn.target) + '<span class="kpi-unit">kcal</span></div>' +
         '<div class="kpi-foot">' + esc(foot) + '</div>' +
       '</div>';
   }
@@ -114,12 +118,13 @@
       '</section>';
   }
 
-  function kpiGrid(plan) {
+  function kpiGrid(plan, todayNut) {
+    var tn = todayNut || plan;
     return '<div class="kpi-grid">' +
-      kcalCard(plan) +
-      ringCard('蛋白质', num(plan.protein), 'g', plan.proteinPct, plan.proteinPerKg + ' g/kg') +
-      ringCard('碳水', num(plan.carbs), 'g', plan.carbsPct, '约 ' + plan.carbsKcal + ' kcal') +
-      ringCard('脂肪', num(plan.fat), 'g', plan.fatPct, '供能 ' + plan.fatEnergyPct + '%') +
+      kcalCard(plan, todayNut) +
+      ringCard('蛋白质', num(tn.protein), 'g', tn.proteinPct, tn.proteinPerKg + ' g/kg') +
+      ringCard('碳水', num(tn.carbs), 'g', tn.carbsPct, '约 ' + tn.carbsKcal + ' kcal') +
+      ringCard('脂肪', num(tn.fat), 'g', tn.fatPct, '供能 ' + tn.fatEnergyPct + '%') +
       '</div>';
   }
 
@@ -147,7 +152,34 @@
           '<span class="badge">Day ' + (day.index + 1) + ' · ' + esc(day.title) + '</span></div>' +
         '<p class="muted today-muscles">' + esc(day.muscles || '') + '</p>' +
         '<ul class="today-list">' + items + more + '</ul>' +
-        '<button type="button" class="btn btn-primary" data-goto="training">进入训练</button>' +
+        '<div class="today-actions">' +
+          '<button type="button" class="btn btn-primary" data-goto="training">进入训练</button>' +
+          '<button type="button" class="btn btn-soft" data-action="express-today" data-day="' + day.index + '">⚡ 20分钟保底</button>' +
+        '</div>' +
+      '</div>';
+  }
+
+  function waterCard(plan) {
+    var c = core();
+    var st = state();
+    var today = c.todayISO();
+    var target = (plan && plan.water) || 2000;
+    var drank = Math.max(0, Math.round(c.toNum(st.waterLogs && st.waterLogs[today], 0)));
+    var pct = Math.min(100, Math.round((drank / Math.max(1, target)) * 100));
+    var done = drank >= target;
+    return '' +
+      '<div class="glass-card water-card">' +
+        '<div class="section-head"><h3 class="section-title">今日饮水</h3>' +
+          '<span class="badge' + (done ? '' : ' badge-muted') + '">' + (done ? '已达标 ✓' : pct + '%') + '</span></div>' +
+        '<div class="water-meta"><b>' + num(drank) + '</b><small> / ' + num(target) + ' ml</small></div>' +
+        '<div class="water-bar" role="progressbar" aria-valuenow="' + pct + '" aria-valuemin="0" aria-valuemax="100">' +
+          '<div class="water-bar-fill" style="width:' + pct + '%"></div>' +
+        '</div>' +
+        '<div class="water-actions">' +
+          '<button type="button" class="btn btn-primary btn-sm" data-action="water-add" data-ml="250">+250 ml</button>' +
+          '<button type="button" class="btn btn-soft btn-sm" data-action="water-add" data-ml="500">+500 ml</button>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-action="water-add" data-ml="-250">−250 ml</button>' +
+        '</div>' +
       '</div>';
   }
 
@@ -219,11 +251,15 @@
     var totalSets = 0;
     var minutes = 0;
     var kcal = 0;
+    var tonnage = 0;
     var items = [];
 
     sessions.forEach(function (session) {
       totalSets += c.toNum(session.setsCount, c.toNum(session.volume, 0));
       minutes += c.toNum(session.durationMin, 0);
+      var t = c.toNum(session.tonnage, NaN);
+      if (!isFinite(t) && c.sessionTonnage) t = c.sessionTonnage(session.sets || []);
+      if (isFinite(t) && t > 0) tonnage += t;
 
       var stored = c.toNum(session.kcal, NaN);
       if (!isFinite(stored)) {
@@ -262,7 +298,8 @@
               '<div class="vol-kcal"><span class="vol-flame" aria-hidden="true">🔥</span>' +
                 '<b>' + num(kcal) + '</b><small>kcal</small></div>' +
               '<div class="vol-meta">完成 ' + num(totalSets) + ' 组' +
-                (minutes > 0 ? ' · 用时 ' + num(minutes) + ' 分钟' : '') + '</div>' +
+                (minutes > 0 ? ' · 用时 ' + num(minutes) + ' 分钟' : '') +
+                (tonnage > 0 ? ' · 吨位 ' + esc(fmtW(tonnage)) : '') + '</div>' +
             '</div>'
           : '') +
         list +
@@ -377,10 +414,12 @@
 
     var checkins = state().checkins || {};
     var streak = core().streakDays ? core().streakDays(checkins) : 0;
+    var todayNut = typeof FP.todayNutrition === 'function' ? FP.todayNutrition() : null;
 
-    box.innerHTML = heroCard(plan, streak) + kpiGrid(plan) +
+    box.innerHTML = heroCard(plan, streak) + kpiGrid(plan, todayNut) +
       '<div class="grid-2 dash-grid">' + todayCard(plan) + weightCard() + '</div>' +
-      todayVolumeCard() + weekCard() + quickGrid();
+      '<div class="grid-2 dash-grid">' + todayVolumeCard() + waterCard(plan) + '</div>' +
+      weekCard() + quickGrid();
 
     renderSide(plan);
     renderTopMeta();
@@ -410,6 +449,29 @@
           if (cfg.scrollIntoView) cfg.scrollIntoView({ behavior: 'smooth', block: 'start' });
           var first = cfg.querySelector('input, select');
           if (first && first.focus) first.focus();
+        }
+      } else if (action === 'water-add') {
+        var ml = Number(btn.getAttribute('data-ml'));
+        if (!isFinite(ml)) return;
+        var c = core();
+        var st = state();
+        if (!st.waterLogs || typeof st.waterLogs !== 'object') st.waterLogs = {};
+        var today = c.todayISO();
+        var prev = Math.max(0, Math.round(c.toNum(st.waterLogs[today], 0)));
+        var next = c.clamp(prev + ml, 0, 10000);
+        st.waterLogs[today] = next;
+        if (typeof FP.save === 'function') FP.save();
+        if (typeof FP.renderAll === 'function') FP.renderAll();
+        else render();
+        var plan = FP.plan ? FP.plan() : null;
+        var target = (plan && plan.water) || 2000;
+        if (prev < target && next >= target && typeof FP.toast === 'function') {
+          FP.toast('今日饮水已达标！继续保持 💧');
+        }
+      } else if (action === 'express-today') {
+        var dayIdx = Number(btn.getAttribute('data-day'));
+        if (FP.training && typeof FP.training.startExpress === 'function') {
+          FP.training.startExpress(dayIdx);
         }
       }
     });

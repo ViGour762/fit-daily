@@ -48,6 +48,7 @@
   function trimText(v) { return String(v == null ? '' : v).replace(/^\s+|\s+$/g, ''); }
 
   function getPlan() { return typeof FP.plan === 'function' ? FP.plan() : null; }
+  function getTodayNutrition() { return typeof FP.todayNutrition === 'function' ? FP.todayNutrition() : null; }
   function getState() { return FP.state || (FP.state = {}); }
 
   /** 文案模板占位符替换：{name} → values.name（缺值保留原占位符） */
@@ -591,16 +592,113 @@
     var sources = proteinSources(mp);
     syncDefaultProtein(dietKey(), mp, sources);
 
+    var todayNut = getTodayNutrition();
+    var effectivePlan = todayNut ? {
+      profile: plan.profile,
+      target: todayNut.target,
+      protein: todayNut.protein,
+      carbs: todayNut.carbs,
+      fat: todayNut.fat,
+      water: plan.water,
+      tdee: plan.tdee,
+      delta: todayNut.target - plan.tdee,
+      adjust: plan.adjust,
+      weeklyKg: plan.weeklyKg,
+      weeklyJin: plan.weeklyJin,
+      proteinPerKg: plan.proteinPerKg,
+      fatEnergyPct: todayNut.fatEnergyPct
+    } : plan;
+
     var selected = selectedSource(sources, mp);
-    var meals = mealsForSource(applyPlanToMeals(mealList(mp, plan), plan), selected.source, mp);
+    var meals = mealsForSource(applyPlanToMeals(mealList(mp, effectivePlan), effectivePlan), selected.source, mp);
 
     node.innerHTML =
-      dietCardHTML(plan, mp, meals, sources, selected) +
+      dietCardHTML(effectivePlan, mp, meals, sources, selected, todayNut) +
+      calorieBankHTML(todayNut) +
       suggestionsHTML(plan) +
       shoppingHTML(plan, mp, selected.source);
   }
 
-  function dietCardHTML(plan, mp, meals, sources, selected) {
+  function carbCycleBarHTML(todayNut) {
+    var st = getState();
+    var cfg = st.carbCycle || { enabled: false, highPct: 12 };
+    var enabled = !!cfg.enabled;
+    var pct = toNum(cfg.highPct, 12);
+    var cycle = todayNut && todayNut.cycle;
+    var pctBtns = [10, 12, 15].map(function (v) {
+      var on = enabled && Math.round(pct) === v;
+      return '<button type="button" class="seg-btn' + (on ? ' active' : '') + '" data-action="carbPct" data-pct="' + v +
+        '" aria-pressed="' + (on ? 'true' : 'false') + '">+' + v + '%</button>';
+    }).join('');
+    var statusNote = enabled && cycle && cycle.note
+      ? cycle.note
+      : '开启后自动在训练日提高碳水、休息日相应下调，保持每周总热量不变。';
+    return '<div class="carb-cycle-bar">' +
+      '<div class="carb-cycle-head">' +
+        '<span class="field-label">训练日 × 休息日自动碳水循环</span>' +
+        '<div class="carb-cycle-controls">' +
+          '<button type="button" class="btn ' + (enabled ? 'btn-primary' : 'btn-ghost') + ' btn-sm" data-action="toggleCarbCycle" aria-pressed="' + (enabled ? 'true' : 'false') + '">' +
+            (enabled ? '已开启 ✓' : '开启循环') + '</button>' +
+          (enabled ? '<div class="segmented" role="group" aria-label="训练日碳水增幅">' + pctBtns + '</div>' : '') +
+        '</div>' +
+      '</div>' +
+      '<p class="carb-cycle-meta">' + esc(statusNote) + '</p>' +
+      '</div>';
+  }
+
+  function calorieBankHTML(todayNut) {
+    if (!todayNut || !todayNut.bank) return '';
+    var b = todayNut.bank;
+    var today = FP.core.todayISO();
+    var entriesHtml = b.weekEntries.length
+      ? '<ul class="bank-list">' + b.weekEntries.slice().reverse().map(function (e) {
+          var badgeText = e.type === 'save' ? '预存' : (e.type === 'spend' ? '聚餐提取' : '爆碳摊销');
+          var val = Math.round(Math.abs(toNum(e.deltaKcal, 0)));
+          var sign = e.type === 'save' ? '−' : '+';
+          return '<li class="bank-item">' +
+            '<span class="bank-item-info"><span class="bank-badge">' + badgeText + '</span> ' +
+              esc(e.date) + ' · ' + sign + val + ' kcal' + (e.note ? '（' + esc(e.note) + '）' : '') + '</span>' +
+            '<button type="button" class="btn btn-ghost btn-sm" data-action="bankDel" data-id="' + esc(e.id) + '">撤销</button>' +
+          '</li>';
+        }).join('') + '</ul>'
+      : '<p class="diet-hint">本周暂无热量银行记录。聚餐前可提前存额度，或超标后自动平摊到本周剩余天数（锁死蛋白质与 BMR 底线）。</p>';
+
+    return '<div class="panel">' +
+      '<div class="shop-head">' +
+        '<h2 class="panel-title">周热量银行（本周 ' + esc(b.weekStart) + ' 起）</h2>' +
+        (b.weekEntries.length ? '<button type="button" class="btn btn-ghost btn-sm" data-action="bankReset">重置本周</button>' : '') +
+      '</div>' +
+      '<div class="bank-grid">' +
+        '<div class="bank-stat"><span>已存聚餐额度</span><b>' + num(b.savedCreditKcal) + ' kcal</b></div>' +
+        '<div class="bank-stat"><span>本周爆碳记录</span><b>' + num(b.pendingOvereatKcal) + ' kcal</b></div>' +
+        '<div class="bank-stat"><span>今日银行调整</span><b>' + (b.todayAdjustKcal > 0 ? '+' : '') + num(b.todayAdjustKcal) + ' kcal</b></div>' +
+      '</div>' +
+      (b.clampedByFloor ? '<p class="diet-hint warn">已触发安全底线保护（不低于 ' + num(b.floor) + ' kcal 且保留全部蛋白质），剩余缺口建议通过轻度散步补齐。</p>' : '') +
+      (b.tomorrowPerDay > 0 ? '<p class="diet-hint">今日超标部分将从明天起每日自动微调约 −' + num(b.tomorrowPerDay) + ' kcal 摊销。</p>' : '') +
+      '<div class="bank-actions">' +
+        '<div class="bank-action-group">' +
+          '<span class="field-label">聚餐爆碳摊销：</span>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-action="bankOvereat" data-kcal="300">+300 kcal</button>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-action="bankOvereat" data-kcal="500">+500 kcal</button>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-action="bankOvereat" data-kcal="800">+800 kcal</button>' +
+          '<form class="bank-form" data-role="bankOvereatForm">' +
+            '<input type="number" data-field="overeatKcal" min="50" max="4000" step="50" placeholder="自定义 kcal" inputmode="numeric" />' +
+            '<button type="submit" class="btn btn-soft btn-sm">记入摊销</button>' +
+          '</form>' +
+        '</div>' +
+        '<div class="bank-action-group">' +
+          '<span class="field-label">提前预存额度（今日少吃）：</span>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-action="bankSave" data-kcal="150">存 150 kcal</button>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-action="bankSave" data-kcal="200">存 200 kcal</button>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-action="bankSave" data-kcal="300">存 300 kcal</button>' +
+          (b.savedCreditKcal > 0 ? '<button type="button" class="btn btn-primary btn-sm" data-action="bankSpend" data-kcal="' + b.savedCreditKcal + '">今日聚餐提取 ' + num(b.savedCreditKcal) + ' kcal</button>' : '') +
+        '</div>' +
+      '</div>' +
+      entriesHtml +
+    '</div>';
+  }
+
+  function dietCardHTML(plan, mp, meals, sources, selected, todayNut) {
     var copy = copyData();
     var intro = '';
     var introRest = '';
@@ -624,10 +722,14 @@
     }
 
     var title = '每日饮食安排 · ' + ((mp && mp.label) || dietLabel(dietKey()));
+    var badgesHtml = (todayNut && todayNut.hasAdjustment && todayNut.badges.length)
+      ? '<div class="diet-badges">' + todayNut.badges.map(function (b) { return '<span class="badge">' + esc(b) + '</span>'; }).join('') + '</div>'
+      : '';
     var html = '<div class="panel">' +
-      '<h2 class="panel-title">' + esc(title) + '</h2>' +
+      '<div class="shop-head"><h2 class="panel-title">' + esc(title) + '</h2>' + badgesHtml + '</div>' +
       '<p class="diet-target">' + esc(intro) + '</p>';
     if (introRest) html += '<p class="diet-hint">' + esc(introRest) + '</p>';
+    html += carbCycleBarHTML(todayNut);
 
     if (!mp) {
       html += '<p class="empty">该饮食偏好暂无餐单数据（js/nutrition.js 尚未提供或字段为空），下方仍会按目标给出饮食建议，数据补齐后刷新页面即可显示餐次安排。</p>';
@@ -1028,6 +1130,7 @@
     var foodsNode = $('#foodsContent');
     if (!dietNode || !foodsNode) return; // DOM 未就绪时由后续 render() 再试
     dietNode.addEventListener('click', onDietClick);
+    dietNode.addEventListener('submit', onDietSubmit);
     foodsNode.addEventListener('click', onFoodsClick);
     foodsNode.addEventListener('submit', onFoodsSubmit);
     foodsNode.addEventListener('input', onFoodsInput);
@@ -1041,12 +1144,103 @@
 
   /* ---------- 4.1 饮食页：蛋白质来源切换 / 复制购物清单 ---------- */
 
+  function addBankEntry(type, deltaKcal, note) {
+    var st = getState();
+    if (!st.calorieBank || typeof st.calorieBank !== 'object') st.calorieBank = { entries: [] };
+    if (!Array.isArray(st.calorieBank.entries)) st.calorieBank.entries = [];
+    var today = FP.core.todayISO();
+    var weekStart = FP.core.isoDate(FP.core.startOfWeek(FP.core.parseISO(today)));
+    st.calorieBank.entries.push({
+      id: 'bk-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
+      date: today,
+      weekStart: weekStart,
+      type: type,
+      deltaKcal: deltaKcal,
+      note: note || ''
+    });
+    FP.save();
+    if (typeof FP.renderAll === 'function') FP.renderAll();
+    else renderDiet();
+  }
+
   function onDietClick(event) {
     var btn = closestAction(event.target);
     if (!btn) return;
     var action = btn.getAttribute('data-action');
-    if (action === 'protein') switchProteinSource(btn);
-    else if (action === 'copyShopping') copyShoppingList();
+    var st = getState();
+    if (action === 'protein') {
+      switchProteinSource(btn);
+    } else if (action === 'copyShopping') {
+      copyShoppingList();
+    } else if (action === 'toggleCarbCycle') {
+      if (!st.carbCycle || typeof st.carbCycle !== 'object') st.carbCycle = { enabled: false, highPct: 12 };
+      st.carbCycle.enabled = !st.carbCycle.enabled;
+      FP.save();
+      if (typeof FP.renderAll === 'function') FP.renderAll();
+      else renderDiet();
+      FP.toast(st.carbCycle.enabled ? '已开启自动碳水循环' : '已关闭自动碳水循环');
+    } else if (action === 'carbPct') {
+      if (!st.carbCycle || typeof st.carbCycle !== 'object') st.carbCycle = { enabled: true, highPct: 12 };
+      st.carbCycle.enabled = true;
+      st.carbCycle.highPct = clamp(toNum(btn.getAttribute('data-pct'), 12), 5, 25);
+      FP.save();
+      if (typeof FP.renderAll === 'function') FP.renderAll();
+      else renderDiet();
+      FP.toast('训练日碳水增幅已设为 +' + st.carbCycle.highPct + '%');
+    } else if (action === 'bankOvereat') {
+      var okcal = Math.round(toNum(btn.getAttribute('data-kcal'), 0));
+      if (okcal > 0) {
+        addBankEntry('overeat', okcal, '聚餐/加餐超标');
+        FP.toast('已记录超标 +' + okcal + ' kcal，将自动平摊到本周剩余天数');
+      }
+    } else if (action === 'bankSave') {
+      var skcal = Math.round(toNum(btn.getAttribute('data-kcal'), 0));
+      if (skcal > 0) {
+        addBankEntry('save', -skcal, '预存聚餐额度');
+        FP.toast('已存入 ' + skcal + ' kcal 到本周聚餐额度');
+      }
+    } else if (action === 'bankSpend') {
+      var pkcal = Math.round(toNum(btn.getAttribute('data-kcal'), 0));
+      if (pkcal > 0) {
+        addBankEntry('spend', pkcal, '使用聚餐额度');
+        FP.toast('已提取 ' + pkcal + ' kcal 聚餐额度到今日目标');
+      }
+    } else if (action === 'bankDel') {
+      var id = btn.getAttribute('data-id');
+      if (st.calorieBank && Array.isArray(st.calorieBank.entries)) {
+        st.calorieBank.entries = st.calorieBank.entries.filter(function (e) { return e && e.id !== id; });
+        FP.save();
+        if (typeof FP.renderAll === 'function') FP.renderAll();
+        else renderDiet();
+        FP.toast('已撤销该条热量银行记录');
+      }
+    } else if (action === 'bankReset') {
+      var today = FP.core.todayISO();
+      var weekStart = FP.core.isoDate(FP.core.startOfWeek(FP.core.parseISO(today)));
+      if (st.calorieBank && Array.isArray(st.calorieBank.entries)) {
+        st.calorieBank.entries = st.calorieBank.entries.filter(function (e) { return e && e.weekStart !== weekStart; });
+        FP.save();
+        if (typeof FP.renderAll === 'function') FP.renderAll();
+        else renderDiet();
+        FP.toast('已重置本周热量银行');
+      }
+    }
+  }
+
+  function onDietSubmit(event) {
+    var form = event.target && event.target.closest ? event.target.closest('[data-role]') : null;
+    if (!form) return;
+    if (form.getAttribute('data-role') === 'bankOvereatForm') {
+      event.preventDefault();
+      var input = form.querySelector('[data-field="overeatKcal"]');
+      var kcal = Math.round(toNum(input && input.value, 0));
+      if (!isFinite(kcal) || kcal < 50 || kcal > 4000) {
+        FP.toast('请输入 50–4000 kcal 之间的数值', true);
+        return;
+      }
+      addBankEntry('overeat', kcal, '自定义超标');
+      FP.toast('已记录超标 +' + kcal + ' kcal，将自动摊销');
+    }
   }
 
   function switchProteinSource(btn) {

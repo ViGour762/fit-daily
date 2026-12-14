@@ -70,7 +70,7 @@
       </div>
     </div>
 
-    <p class="side-version">数据只保存在本机 · <span id="sideVersion">v1.3.1</span></p>
+    <p class="side-version">数据只保存在本机 · <span id="sideVersion">v1.4.0</span></p>
   </aside>
 
   <div class="app-main">
@@ -85,6 +85,7 @@
       </div>
       <div class="topbar-actions">
         <span class="pill" id="topbarMeta" hidden></span>
+        <button class="btn btn-soft btn-sm ai-trigger" id="aiOpenBtn" type="button" aria-label="打开 AI 私人教练">✨ AI 教练</button>
         <button class="icon-btn" id="heroThemeBtn" type="button" aria-label="切换深浅色模式" title="切换深浅色模式">◐</button>
       </div>
     </header>
@@ -293,7 +294,13 @@
           <div id="weightList" class="weight-list"></div>
 
           <div class="chart-wrap volume-chart-wrap">
-            <h3 class="panel-title">训练容量趋势</h3>
+            <div class="volume-chart-head">
+              <h3 class="panel-title">训练容量趋势</h3>
+              <div class="segmented" id="volumeMetricSeg" role="group" aria-label="容量统计维度">
+                <button type="button" class="seg-btn active" data-metric="sets">完成组数</button>
+                <button type="button" class="seg-btn" data-metric="tonnage">训练总吨位</button>
+              </div>
+            </div>
             <canvas id="volumeChart" width="700" height="220" aria-label="训练容量趋势"></canvas>
             <div id="sessionList" class="session-list"></div>
           </div>
@@ -305,9 +312,11 @@
         <div class="glass-card">
           <h2 class="panel-title">年度成就墙</h2>
           <p class="profile-summary" id="achievementProgressText">当前年度计划完成度：0%</p>
+          <div id="achievementControls"></div>
           <div class="achievement-grid" id="achievementGrid">
             <!-- 徽章由JS自动生成 -->
           </div>
+          <div id="achievementMilestones"></div>
         </div>
       </section>
       <!-- ==================== 设置 ==================== -->
@@ -361,6 +370,14 @@
           </div>
 
           <div class="setting-row">
+            <span class="setting-label">AI 私人教练 (BYOK)</span>
+            <div class="setting-actions">
+              <button type="button" class="btn btn-soft" id="openAiConfigBtn">配置 API Key / 模型</button>
+            </div>
+            <p class="notify-status" id="aiKeyStatus"></p>
+          </div>
+
+          <div class="setting-row">
             <span class="setting-label">导出</span>
             <div class="setting-actions">
               <button type="button" class="btn btn-primary" id="printTrainingBtn">导出训练计划 PDF</button>
@@ -405,7 +422,7 @@
           温馨提示：以上内容基于通用健身营养学原理估算，仅供参考。如有基础疾病或特殊情况，请在开始训练与调整饮食前咨询医生或注册营养师。所有数据仅保存在本机浏览器，不会上传。
         </div>
 
-        <p class="app-meta">FitDaily 本地版 · <span id="appVersion">v1.3.1</span></p>
+        <p class="app-meta">FitDaily 本地版 · <span id="appVersion">v1.4.0</span></p>
       </section>
     </main>
 
@@ -476,10 +493,32 @@
         <div class="session-day" id="sessionDayTitle"></div>
         <div class="session-progress" id="sessionProgress"></div>
       </div>
-      <div class="session-exercise" id="sessionExerciseName"></div>
+      <div class="session-ex-head">
+        <div class="session-exercise" id="sessionExerciseName"></div>
+        <button type="button" class="btn btn-soft btn-sm" id="sessionSwapBtn" title="器械被占？换个动作">器械被占 ⇄</button>
+      </div>
+      <div class="session-swap-panel" id="sessionSwapPanel" hidden></div>
       <div class="session-gif" id="sessionGifWrap"><img id="sessionGif" alt="动作演示" loading="lazy" decoding="async" /></div>
       <div class="session-meta" id="sessionMeta"></div>
       <div class="session-set" id="sessionSetInfo"></div>
+      <details class="session-warmup" id="sessionWarmup" hidden>
+        <summary class="session-warmup-sum" id="sessionWarmupSum">复合动作热身建议</summary>
+        <div class="session-warmup-body" id="sessionWarmupBody"></div>
+      </details>
+      <div class="session-load-row" id="sessionLoadRow">
+        <div class="session-load-field">
+          <span class="field-label">本组重量（<span id="sessionWeightUnit">kg</span>）</span>
+          <div class="session-step-group">
+            <button type="button" class="btn btn-ghost session-step-btn" id="sessionWeightMinus" aria-label="减少重量">−</button>
+            <input type="number" id="sessionWeightInput" min="0" max="500" step="0.5" placeholder="0" inputmode="decimal" />
+            <button type="button" class="btn btn-ghost session-step-btn" id="sessionWeightPlus" aria-label="增加重量">+</button>
+          </div>
+        </div>
+        <label class="session-load-field">
+          <span class="field-label">本组次数</span>
+          <input type="number" id="sessionRepsInput" min="1" max="200" step="1" placeholder="10" inputmode="numeric" />
+        </label>
+      </div>
       <div class="session-rest" id="sessionRest" hidden>
         <div class="session-rest-label">组间休息</div>
         <div class="session-rest-time" id="sessionRestTime"></div>
@@ -512,6 +551,70 @@
     </div>
   </div>
 
+  <!-- ==================== AI 私人教练抽屉 ==================== -->
+  <div class="ai-overlay overlay" id="aiOverlay" hidden role="dialog" aria-modal="true" aria-labelledby="aiTitle">
+    <div class="overlay-card glass-strong ai-card">
+      <div class="ai-head">
+        <div>
+          <h3 class="edit-title" id="aiTitle">✨ AI 私人教练</h3>
+          <p class="section-sub">基于你的身体档案、训练与饮食计划回答问题</p>
+        </div>
+        <div class="ai-head-actions">
+          <button type="button" class="btn btn-ghost btn-sm" id="aiConfigToggleBtn">API 配置</button>
+          <button type="button" class="btn btn-ghost btn-sm" id="aiClearBtn">清空对话</button>
+          <button class="overlay-close" id="aiCloseBtn" type="button" aria-label="关闭 AI 教练">×</button>
+        </div>
+      </div>
+
+      <div class="ai-toolbar">
+        <label class="ai-ctx-label">
+          <input type="checkbox" id="aiContextToggle" checked />
+          <span>附带我的当前计划摘要（不包含 API Key）</span>
+        </label>
+      </div>
+
+      <div class="ai-config glass-inset" id="aiConfigPanel" hidden>
+        <div class="ai-presets">
+          <span class="field-label">快速预设：</span>
+          <button type="button" class="btn btn-ghost btn-sm" data-ai-preset="deepseek">DeepSeek</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-ai-preset="siliconflow">硅基流动</button>
+          <button type="button" class="btn btn-ghost btn-sm" data-ai-preset="openrouter">OpenRouter</button>
+        </div>
+        <div class="form-row">
+          <label class="field">
+            <span class="field-label">Base URL（OpenAI 兼容）</span>
+            <input type="url" id="aiBaseUrl" placeholder="https://api.deepseek.com/v1" />
+          </label>
+          <label class="field">
+            <span class="field-label">模型名称</span>
+            <input type="text" id="aiModel" placeholder="deepseek-chat" />
+          </label>
+        </div>
+        <label class="field">
+          <span class="field-label">API Key（仅保存在本机 localStorage，备份 JSON 不导出）</span>
+          <input type="password" id="aiApiKey" placeholder="sk-..." autocomplete="off" />
+        </label>
+        <div class="form-actions">
+          <button type="button" class="btn btn-primary btn-sm" id="aiSaveCfgBtn">保存配置</button>
+          <button type="button" class="btn btn-danger btn-sm" id="aiClearKeyBtn">清除 Key</button>
+        </div>
+      </div>
+
+      <div class="ai-messages" id="aiMessages" aria-live="polite"></div>
+      <div class="ai-quick" id="aiQuickPrompts"></div>
+      <p class="ai-offline" id="aiOfflineNote" hidden>当前处于离线状态：AI 问答需联网使用，其它训练与饮食功能可离线正常使用。</p>
+
+      <form class="ai-form" id="aiForm">
+        <textarea id="aiInput" rows="2" placeholder="问我训练动作替换、餐单调整或减脂平台期建议…（Enter 发送，Shift+Enter 换行）"></textarea>
+        <div class="ai-form-actions">
+          <button type="button" class="btn btn-danger btn-sm" id="aiStopBtn" hidden>停止生成</button>
+          <button type="submit" class="btn btn-primary" id="aiSendBtn">发送</button>
+        </div>
+      </form>
+      <p class="ai-disclaimer">仅在发送提问时将问题及勾选的计划摘要发往所填模型接口；建议仅供参考，如有急性疼痛或疾病请咨询医生。</p>
+    </div>
+  </div>
+
   <div class="toast" id="toast" hidden role="status" aria-live="polite"></div>
 
   <script defer src="js/data.js"></script>
@@ -523,6 +626,7 @@
   <script defer src="js/settings.js"></script>
   <script defer src="js/dashboard.js"></script>
   <script defer src="js/achievements.js"></script>
+  <script defer src="js/ai.js"></script>
   <script defer src="js/app.js"></script>
   <script>
     if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {

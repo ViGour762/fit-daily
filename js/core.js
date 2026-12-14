@@ -602,8 +602,770 @@
     return value >= range[0] && value <= range[1];
   }
 
+  /* ------------------------------------------------------------------ *
+   * v1.4 新增纯算法层：负重吨位 / 热身配重 / 器械平替 / 保底模式 /
+   *                    碳水循环 / 周热量银行 / 肌群恢复 / 多维成就 / AI 上下文
+   * ------------------------------------------------------------------ */
+
+  /** 单次训练总吨位（kg）：有实际组记录按重量×次数累加 */
+  function sessionTonnage(sets) {
+    var list = Array.isArray(sets) ? sets : [];
+    var total = 0;
+    list.forEach(function (s) {
+      if (!s) return;
+      if (Array.isArray(s.records) && s.records.length) {
+        s.records.forEach(function (r) {
+          if (!r) return;
+          var w = Math.max(0, toNum(r.weightKg, 0));
+          var rp = Math.max(0, toNum(r.reps, 0));
+          total += w * rp;
+        });
+        return;
+      }
+      var wFallback = toNum(s.weightKg, 0);
+      if (wFallback > 0) {
+        total += wFallback * Math.max(0, toNum(s.sets, 0)) * parseReps(s.reps);
+      }
+    });
+    return Math.round(total);
+  }
+
+  /** 查找某动作最近一次记录的重量与次数（用于自动预填） */
+  function lastExerciseLog(sessions, key, name) {
+    var list = Array.isArray(sessions) ? sessions : [];
+    for (var i = list.length - 1; i >= 0; i--) {
+      var s = list[i];
+      var sets = s && Array.isArray(s.sets) ? s.sets : [];
+      for (var j = sets.length - 1; j >= 0; j--) {
+        var item = sets[j];
+        if (!item) continue;
+        var hit = key
+          ? (item.key === key || (!item.key && name && item.name === name))
+          : (name && item.name === name);
+        if (!hit) continue;
+        if (Array.isArray(item.records) && item.records.length) {
+          for (var k = item.records.length - 1; k >= 0; k--) {
+            var r = item.records[k];
+            if (r && (toNum(r.weightKg, 0) > 0 || toNum(r.reps, 0) > 0)) {
+              return {
+                weightKg: round(Math.max(0, toNum(r.weightKg, 0)), 1),
+                reps: Math.max(0, Math.round(toNum(r.reps, 0)))
+              };
+            }
+          }
+        }
+        if (toNum(item.weightKg, 0) > 0) {
+          return {
+            weightKg: round(toNum(item.weightKg, 0), 1),
+            reps: Math.max(1, Math.round(parseReps(item.reps) || 10))
+          };
+        }
+      }
+    }
+    return null;
+  }
+
+  var WARMUP_KEYS = {
+    squat: 1, deadlift: 1, rdl: 1, bench: 1, inclinePress: 1,
+    'inclinePress-2': 1, row: 1, tBarRow: 1, ohp: 1, standingOhp: 1,
+    legPress: 1, hipThrust: 1
+  };
+
+  function isWarmupCompound(ex) {
+    return !!(ex && ex.key && WARMUP_KEYS[ex.key]);
+  }
+
+  /** 按目标工作重量生成 50% / 70% / 85% 渐进热身组建议 */
+  function calcWarmupSets(workWeightKg, weightUnit) {
+    var w = toNum(workWeightKg, 0);
+    if (!isFinite(w) || w < 20) {
+      return {
+        needed: true,
+        emptyTip: '建议先用空杆或极轻重量完成 2 组 × 8–10 次热身，充分活动肩髋膝关节。',
+        sets: []
+      };
+    }
+    var steps = [
+      { pct: 0.5, reps: 8, note: '激活关节' },
+      { pct: 0.7, reps: 5, note: '熟悉轨迹' },
+      { pct: 0.85, reps: 2, note: '神经募集' }
+    ];
+    return {
+      needed: true,
+      emptyTip: '',
+      sets: steps.map(function (st) {
+        var kg = round(Math.max(10, roundTo(w * st.pct, 2.5)), 1);
+        var disp = weightUnit === 'jin' ? (round(kg * 2, 1) + ' 斤') : (kg + ' kg');
+        return {
+          pct: Math.round(st.pct * 100),
+          weightKg: kg,
+          reps: st.reps,
+          note: st.note,
+          display: disp + ' × ' + st.reps + ' 次'
+        };
+      })
+    };
+  }
+
+  var EQUIP_LABELS = {
+    barbell: '杠铃',
+    dumbbell: '哑铃',
+    cable: '绳索',
+    machine: '固定器械',
+    bodyweight: '自重/徒手'
+  };
+
+  function exerciseEquipType(ex) {
+    ex = ex || {};
+    var k = String(ex.key || '');
+    var n = String(ex.name || '');
+    if (/^(squat|deadlift|rdl|bench|row|inclinePress-2|standingOhp|tBarRow|shrug|hipThrust)$/.test(k) ||
+      /杠铃|硬拉|T\s*杠|罗马尼亚/.test(n)) return 'barbell';
+    if (/^(facePull|pushdown|latPulldown|seatedRow|straightPulldown)$/.test(k) ||
+      /绳索|面拉|下压|高位下拉/.test(n)) return 'cable';
+    if (/^(machinePress|legPress|legCurl|abduction|preacherCurl|seatedCalf)$/.test(k) ||
+      /器械|腿举|腿弯举|外展|牧师凳|坐姿提踵/.test(n)) return 'machine';
+    if (/^(pushup|pushup-2|pushup-3|pushup-4|pushup-5|pushup-6|pullup|dip|plank|sidePlank|crunch|legRaise|squat-2|squat-3|hipThrust-2|hipThrust-3|lunge-2|splitSquat-2|row-2|row-3|superman|wallSit|deadBug|benchDip|doorFrameHang|sideLunge|calfRaise)$/.test(k) ||
+      /俯卧撑|引体|双杠|平板|卷腹|徒手|深蹲跳|臀桥|悬垂|死虫|超人|静蹲|门框|毛巾|侧弓步|凳上/.test(n)) return 'bodyweight';
+    if (/哑铃|水瓶|锤式|飞鸟|侧平举|前平举|箭步蹲|分腿蹲|臂屈伸|弯举/.test(n)) return 'dumbbell';
+    if (Array.isArray(ex.equipment) && ex.equipment.indexOf('home') !== -1 && ex.equipment.indexOf('gym') === -1) {
+      return 'bodyweight';
+    }
+    return 'dumbbell';
+  }
+
+  function exercisePattern(ex) {
+    ex = ex || {};
+    var g = String(ex.group || '');
+    var text = String(ex.key || '') + ' ' + String(ex.name || '');
+    if (g === 'chest') {
+      if (/fly|飞鸟/i.test(text)) return 'chest_fly';
+      if (/incline|上斜/i.test(text)) return 'incline_push';
+      return 'horizontal_push';
+    }
+    if (g === 'back') {
+      if (/pulldown|pullup|hang|下拉|引体|悬挂/i.test(text)) return 'vertical_pull';
+      if (/facePull|reverseFly|superman|面拉|反向飞鸟|超人/i.test(text)) return 'upper_back_pull';
+      return 'horizontal_pull';
+    }
+    if (g === 'shoulders') {
+      if (/ohp|肩推/i.test(text)) return 'vertical_push';
+      if (/shrug|耸肩/i.test(text)) return 'shrug';
+      return 'shoulder_iso';
+    }
+    if (g === 'quads') return 'knee_dominant';
+    if (g === 'glutes_hams') {
+      if (/curl|弯举/i.test(text)) return 'knee_flexion';
+      if (/abduction|sideLunge|外展|侧弓步/i.test(text)) return 'hip_abduction';
+      return 'hip_hinge';
+    }
+    if (g === 'biceps') return 'biceps_iso';
+    if (g === 'triceps') return 'triceps_iso';
+    if (g === 'calves') return 'calf';
+    if (g === 'core') return 'core';
+    return 'other';
+  }
+
+  /** 器械被占现场平替推荐（同肌群、优先不同器械 & 同动作模式，最多返回 3 个） */
+  function suggestSwaps(currentEx, allExercises, preferredEquip, excludeKeys) {
+    if (!currentEx) return [];
+    var list = Array.isArray(allExercises) ? allExercises : [];
+    var curKey = currentEx.key || '';
+    var curGroup = currentEx.group || '';
+    var curType = exerciseEquipType(currentEx);
+    var curPat = exercisePattern(currentEx);
+    var exSet = {};
+    (excludeKeys || []).forEach(function (k) { if (k) exSet[k] = true; });
+    if (curKey) exSet[curKey] = true;
+
+    var candidates = list.filter(function (ex) {
+      if (!ex || !ex.key || exSet[ex.key]) return false;
+      if (curGroup && ex.group && ex.group !== curGroup) return false;
+      if (curGroup && !ex.group) return false;
+      return true;
+    }).map(function (ex) {
+      var eqType = exerciseEquipType(ex);
+      var pat = exercisePattern(ex);
+      var score = 0;
+      if (eqType !== curType) score += 5;
+      if (pat === curPat) score += 4;
+      if (preferredEquip && Array.isArray(ex.equipment) && ex.equipment.indexOf(preferredEquip) !== -1) score += 3;
+      if (ex.img) score += 1;
+      return { ex: ex, eqType: eqType, score: score };
+    });
+
+    candidates.sort(function (a, b) { return b.score - a.score; });
+
+    var diffEquip = candidates.filter(function (c) { return c.eqType !== curType; });
+    var picked = (diffEquip.length >= 2 ? diffEquip : candidates).slice(0, 3);
+    return picked.map(function (item) {
+      var ex = item.ex;
+      var img = ex.img !== undefined ? ex.img : ('img/' + (ex.imageKey || ex.key) + '.webp');
+      return {
+        key: ex.key,
+        name: ex.name || '替代动作',
+        muscle: ex.muscle || currentEx.muscle || '',
+        group: ex.group || curGroup,
+        sets: toNum(currentEx.sets, toNum(ex.sets, 3)),
+        reps: ex.reps || currentEx.reps || '8-12',
+        rest: toNum(ex.rest, toNum(currentEx.rest, 90)),
+        tip: ex.tip || '',
+        mistake: ex.mistake || '',
+        fix: ex.fix || '',
+        img: img,
+        demo: img ? 'https://lihua2779.github.io/fit-plan/' + img : '',
+        equipType: item.eqType,
+        equipLabel: EQUIP_LABELS[item.eqType] || '其他'
+      };
+    });
+  }
+
+  /** 20 分钟保底应急训练：挑选最多 3 个高收益复合动作、每项压缩至 ≤2 组、休息 ≤60s */
+  function buildExpressDay(day) {
+    day = day || {};
+    var list = Array.isArray(day.exercises) ? day.exercises : [];
+    var targetCount = list.length <= 2 ? list.length : Math.min(3, list.length);
+    var scored = list.map(function (ex, idx) {
+      var score = (MET_BY_KEY[ex.key] ? 10 : 0) + (isWarmupCompound(ex) ? 6 : 0) + (toNum(ex.sets, 3) >= 4 ? 2 : 0);
+      return { ex: ex, idx: idx, score: score };
+    }).sort(function (a, b) {
+      if (b.score !== a.score) return b.score - a.score;
+      return a.idx - b.idx;
+    });
+
+    var chosen = [];
+    var seenGroup = {};
+    scored.forEach(function (item) {
+      if (chosen.length >= targetCount) return;
+      var g = item.ex.group || ('_' + item.idx);
+      if (!seenGroup[g]) {
+        seenGroup[g] = true;
+        chosen.push(item);
+      }
+    });
+    if (chosen.length < targetCount) {
+      scored.forEach(function (item) {
+        if (chosen.length >= targetCount) return;
+        if (chosen.indexOf(item) === -1) chosen.push(item);
+      });
+    }
+    chosen.sort(function (a, b) { return a.idx - b.idx; });
+
+    var totalSets = 0;
+    var exercises = chosen.map(function (item) {
+      var ex = item.ex;
+      var s = Math.max(1, Math.min(toNum(ex.sets, 3), 2));
+      totalSets += s;
+      return {
+        slot: ex.slot,
+        idx: ex.idx,
+        key: ex.key,
+        name: ex.name,
+        muscle: ex.muscle,
+        group: ex.group,
+        sets: s,
+        reps: ex.reps || '8-12',
+        rest: Math.max(30, Math.min(toNum(ex.rest, 90), 60)),
+        tip: ex.tip || '',
+        mistake: ex.mistake || '',
+        fix: ex.fix || '',
+        img: ex.img || '',
+        demo: ex.demo || ''
+      };
+    });
+
+    return {
+      index: day.index || 0,
+      title: day.title || '保底训练',
+      muscles: day.muscles || '',
+      express: true,
+      estMinutes: exercises.length ? Math.max(12, totalSets * 2 + 4) : 0,
+      exercises: exercises
+    };
+  }
+
+  /** 自动碳水循环：训练日上调碳水、休息日按比例下调，保证周总热量守恒与安全底线 */
+  function calcCarbCycle(basePlan, opts) {
+    if (!basePlan) return null;
+    opts = opts || {};
+    var enabled = !!opts.enabled;
+    var pctVal = clamp(Math.round(toNum(opts.highPct, 12)), 5, 25);
+    var weekdays = Array.isArray(opts.weekdays) ? opts.weekdays : [];
+    var T = clamp(weekdays.length, 0, 7);
+    var R = 7 - T;
+    var floor = Math.max(basePlan.bmr, basePlan.profile && basePlan.profile.sex === 'female' ? 1200 : 1500);
+
+    function applyDelta(deltaKcal) {
+      var rawTarget = Math.max(floor, round(basePlan.target + deltaKcal, 0));
+      var carbs = Math.max(50, round(basePlan.carbs + (rawTarget - basePlan.target) / 4, 0));
+      var deltaCarbs = carbs - basePlan.carbs;
+      var target = Math.max(floor, round(basePlan.target + deltaCarbs * 4, 0));
+      return {
+        target: target,
+        protein: basePlan.protein,
+        carbs: carbs,
+        fat: basePlan.fat,
+        deltaKcal: target - basePlan.target,
+        deltaCarbs: deltaCarbs
+      };
+    }
+
+    if (!enabled) {
+      return {
+        enabled: false,
+        mode: 'flat',
+        label: '未开启',
+        highPct: pctVal,
+        deltaKcal: 0,
+        deltaCarbs: 0,
+        target: basePlan.target,
+        protein: basePlan.protein,
+        carbs: basePlan.carbs,
+        fat: basePlan.fat,
+        highTarget: basePlan.target,
+        highCarbs: basePlan.carbs,
+        lowTarget: basePlan.target,
+        lowCarbs: basePlan.carbs,
+        note: ''
+      };
+    }
+
+    if (T === 0 || R === 0) {
+      return {
+        enabled: true,
+        mode: 'flat',
+        label: '需同时含训练日与休息日',
+        highPct: pctVal,
+        deltaKcal: 0,
+        deltaCarbs: 0,
+        target: basePlan.target,
+        protein: basePlan.protein,
+        carbs: basePlan.carbs,
+        fat: basePlan.fat,
+        highTarget: basePlan.target,
+        highCarbs: basePlan.carbs,
+        lowTarget: basePlan.target,
+        lowCarbs: basePlan.carbs,
+        note: '当前每周训练日为 ' + T + ' 天，需同时有训练日与休息日才能循环。'
+      };
+    }
+
+    var highDelta = round(basePlan.carbsKcal * pctVal / 100, 0);
+    var lowDelta = -round((highDelta * T) / R, 0);
+    var highInfo = applyDelta(highDelta);
+    var lowInfo = applyDelta(lowDelta);
+    var isTrain = !!opts.isTrainingToday;
+    var active = isTrain ? highInfo : lowInfo;
+
+    return {
+      enabled: true,
+      mode: isTrain ? 'high' : 'low',
+      label: isTrain ? ('高碳训练日 +' + pctVal + '%') : '低碳休息日',
+      highPct: pctVal,
+      deltaKcal: active.deltaKcal,
+      deltaCarbs: active.deltaCarbs,
+      target: active.target,
+      protein: active.protein,
+      carbs: active.carbs,
+      fat: active.fat,
+      highTarget: highInfo.target,
+      highCarbs: highInfo.carbs,
+      lowTarget: lowInfo.target,
+      lowCarbs: lowInfo.carbs,
+      note: '训练日 ' + highInfo.target + ' kcal（碳水 ' + highInfo.carbs + 'g）· 休息日 ' +
+        lowInfo.target + ' kcal（碳水 ' + lowInfo.carbs + 'g），周总热量保持不变。'
+    };
+  }
+
+  /** 周热量银行：聚餐预存与爆碳摊销（严格锁死蛋白质与 BMR 安全底线） */
+  function calcCalorieBank(basePlan, bankState, todayIso) {
+    if (!basePlan) return null;
+    var today = todayIso || todayISO();
+    var todayDate = parseISO(today) || new Date();
+    var weekStartDate = startOfWeek(todayDate);
+    var weekStart = isoDate(weekStartDate);
+    var weekEndDate = addDays(weekStartDate, 6);
+    var weekEnd = isoDate(weekEndDate);
+    var entries = (bankState && Array.isArray(bankState.entries)) ? bankState.entries : [];
+    var weekEntries = entries.filter(function (e) { return e && e.weekStart === weekStart; });
+
+    var savedTotal = 0;
+    var spentTotal = 0;
+    var todayDirectKcal = 0;
+    var amortizeTodayKcal = 0;
+    var pendingOvereatKcal = 0;
+    var tomorrowPerDay = 0;
+
+    weekEntries.forEach(function (e) {
+      var dKcal = toNum(e.deltaKcal, 0);
+      if (e.type === 'save') {
+        savedTotal += Math.abs(dKcal);
+        if (e.date === today) todayDirectKcal -= Math.abs(dKcal);
+      } else if (e.type === 'spend') {
+        spentTotal += Math.abs(dKcal);
+        if (e.date === today) todayDirectKcal += Math.abs(dKcal);
+      } else if (e.type === 'overeat' && dKcal > 0) {
+        pendingOvereatKcal += dKcal;
+        var eDate = parseISO(e.date);
+        if (!eDate) return;
+        var daysLeftAfter = clamp(Math.round((weekEndDate.getTime() - eDate.getTime()) / 86400000), 0, 6);
+        if (e.date < today && daysLeftAfter > 0 && today <= weekEnd) {
+          amortizeTodayKcal -= dKcal / daysLeftAfter;
+        } else if (e.date === today) {
+          tomorrowPerDay += daysLeftAfter > 0 ? (dKcal / daysLeftAfter) : dKcal;
+        }
+      }
+    });
+
+    var savedCreditKcal = Math.max(0, round(savedTotal - spentTotal, 0));
+    var rawTodayAdjust = round(todayDirectKcal + amortizeTodayKcal, 0);
+    var floor = Math.max(basePlan.bmr, basePlan.profile && basePlan.profile.sex === 'female' ? 1200 : 1500);
+    var rawTarget = round(basePlan.target + rawTodayAdjust, 0);
+    var target = Math.max(floor, rawTarget);
+    var clampedByFloor = rawTarget < floor;
+    var appliedDelta = target - basePlan.target;
+
+    var carbs = Math.max(50, basePlan.carbs + round((appliedDelta * 0.7) / 4, 0));
+    var fat = Math.max(30, basePlan.fat + round((appliedDelta * 0.3) / 9, 0));
+
+    return {
+      weekStart: weekStart,
+      weekEntries: weekEntries,
+      savedCreditKcal: savedCreditKcal,
+      pendingOvereatKcal: round(pendingOvereatKcal, 0),
+      tomorrowPerDay: round(tomorrowPerDay, 0),
+      todayAdjustKcal: appliedDelta,
+      clampedByFloor: clampedByFloor,
+      floor: floor,
+      target: target,
+      protein: basePlan.protein,
+      carbs: carbs,
+      fat: fat
+    };
+  }
+
+  var MUSCLE_RECOVERY_HOURS = {
+    chest: 60,
+    back: 60,
+    shoulders: 48,
+    biceps: 40,
+    triceps: 40,
+    quads: 72,
+    glutes_hams: 72,
+    calves: 36,
+    core: 36
+  };
+
+  var MUSCLE_GROUP_NAMES = {
+    chest: '胸部',
+    back: '背部',
+    shoulders: '肩部',
+    biceps: '二头肌',
+    triceps: '三头肌',
+    quads: '股四头肌',
+    glutes_hams: '臀·腿后',
+    calves: '小腿',
+    core: '核心'
+  };
+
+  function inferGroupFromText(item) {
+    if (item && item.group && MUSCLE_RECOVERY_HOURS[item.group]) return item.group;
+    var txt = String((item && (item.muscle || item.name)) || '');
+    if (/胸/.test(txt)) return 'chest';
+    if (/背/.test(txt)) return 'back';
+    if (/肩|三角/.test(txt)) return 'shoulders';
+    if (/二头/.test(txt)) return 'biceps';
+    if (/三头/.test(txt)) return 'triceps';
+    if (/股四|腿前/.test(txt)) return 'quads';
+    if (/臀|腘绳|腿后/.test(txt)) return 'glutes_hams';
+    if (/小腿/.test(txt)) return 'calves';
+    if (/腹|核心/.test(txt)) return 'core';
+    return '';
+  }
+
+  /** 根据最近 7 天训练记录计算 9 大肌群实时恢复度（0-100%） */
+  function calcMuscleRecovery(sessions, nowMs) {
+    var now = isFinite(nowMs) ? nowMs : Date.now();
+    var list = Array.isArray(sessions) ? sessions : [];
+    var order = ['chest', 'back', 'shoulders', 'biceps', 'triceps', 'quads', 'glutes_hams', 'calves', 'core'];
+    var acc = {};
+    order.forEach(function (g) {
+      acc[g] = { fatigue: 0, minHoursAgo: null, lastSets: 0 };
+    });
+
+    list.forEach(function (s) {
+      if (!s) return;
+      var ts = NaN;
+      if (s.at) {
+        var parsed = Date.parse(s.at);
+        if (isFinite(parsed)) ts = parsed;
+      }
+      if (!isFinite(ts) && s.date) {
+        var d = parseISO(s.date);
+        if (d) { d.setHours(18, 0, 0, 0); ts = d.getTime(); }
+      }
+      if (!isFinite(ts)) return;
+      var hoursAgo = (now - ts) / 3600000;
+      if (hoursAgo < 0 || hoursAgo > 168) return;
+
+      var daySetsByGroup = {};
+      (s.sets || []).forEach(function (item) {
+        var g = inferGroupFromText(item);
+        if (!g || !acc[g]) return;
+        daySetsByGroup[g] = (daySetsByGroup[g] || 0) + Math.max(1, toNum(item.sets, 3));
+      });
+
+      Object.keys(daySetsByGroup).forEach(function (g) {
+        var sets = daySetsByGroup[g];
+        var recH = MUSCLE_RECOVERY_HOURS[g] || 48;
+        var factor = Math.max(0, 1 - hoursAgo / recH);
+        var load = Math.min(1.2, 0.45 + sets * 0.12);
+        acc[g].fatigue += factor * load;
+        if (acc[g].minHoursAgo === null || hoursAgo < acc[g].minHoursAgo) {
+          acc[g].minHoursAgo = hoursAgo;
+          acc[g].lastSets = sets;
+        }
+      });
+    });
+
+    var groups = {};
+    var outList = order.map(function (g) {
+      var info = acc[g];
+      var recH = MUSCLE_RECOVERY_HOURS[g];
+      var pctVal = clamp(Math.round((1 - Math.min(1, info.fatigue)) * 100), 0, 100);
+      var status = pctVal < 45 ? 'fatigued' : (pctVal < 90 ? 'recovering' : 'ready');
+      var remainingHours = 0;
+      if (info.minHoursAgo !== null && pctVal < 100) {
+        remainingHours = Math.max(0, Math.ceil(recH - info.minHoursAgo));
+      }
+      var obj = {
+        key: g,
+        label: MUSCLE_GROUP_NAMES[g] || g,
+        recoveryPct: pctVal,
+        status: status,
+        hoursAgo: info.minHoursAgo === null ? null : Math.round(info.minHoursAgo),
+        remainingHours: remainingHours,
+        lastSets: info.lastSets
+      };
+      groups[g] = obj;
+      return obj;
+    });
+
+    return { groups: groups, list: outList };
+  }
+
+  /** 多维度成就评估：动态年度目标 + 6 项里程碑 */
+  function evalAchievements(st, plan, year) {
+    st = st || {};
+    var yr = year || new Date().getFullYear();
+    var prefix = yr + '-';
+    var sessions = Array.isArray(st.sessions) ? st.sessions : [];
+    var totalWorkouts = sessions.length;
+    var yearWorkouts = sessions.filter(function (s) {
+      return s && typeof s.date === 'string' && s.date.indexOf(prefix) === 0;
+    }).length;
+
+    var daysPerWeek = (st.profile && toNum(st.profile.days, 3)) || 3;
+    var autoGoal = clamp(Math.round(daysPerWeek) * 52, 52, 365);
+    var rawCustom = st.achievements && toNum(st.achievements.customGoal, NaN);
+    var customGoal = isFinite(rawCustom) && rawCustom >= 12 ? Math.round(clamp(rawCustom, 12, 365)) : null;
+    var annualGoal = customGoal || autoGoal;
+    var annualPercent = Math.min(100, Math.floor((yearWorkouts / annualGoal) * 100));
+
+    var checkins = st.checkins && typeof st.checkins === 'object' ? st.checkins : {};
+    var streak = streakDays(checkins);
+    var totalCheckins = Object.keys(checkins).length;
+
+    var weekStart = startOfWeek(new Date());
+    var weekCheckins = 0;
+    for (var i = 0; i < 7; i++) {
+      if (checkins[isoDate(addDays(weekStart, i))]) weekCheckins++;
+    }
+
+    var maxSessionTonnage = 0;
+    var totalTonnage = 0;
+    sessions.forEach(function (s) {
+      var t = isFinite(toNum(s && s.tonnage, NaN)) ? toNum(s.tonnage, 0) : sessionTonnage(s && s.sets);
+      totalTonnage += t;
+      if (t > maxSessionTonnage) maxSessionTonnage = t;
+    });
+
+    var waterTarget = (plan && plan.water) || 2000;
+    var waterLogs = st.waterLogs && typeof st.waterLogs === 'object' ? st.waterLogs : {};
+    var waterSuccessDays = Object.keys(waterLogs).filter(function (d) {
+      return toNum(waterLogs[d], 0) >= waterTarget;
+    }).length;
+
+    var weights = Array.isArray(st.weights) ? st.weights.slice().sort(function (a, b) {
+      return a.date < b.date ? -1 : 1;
+    }) : [];
+    var targetW = toNum(st.targetWeight, NaN);
+    var lastW = weights.length ? toNum(weights[weights.length - 1].kg, NaN) : NaN;
+    var goalKey = st.profile && st.profile.goal;
+    var weightReached = false;
+    if (isFinite(targetW) && targetW > 0 && isFinite(lastW)) {
+      var gap = lastW - targetW;
+      weightReached = Math.abs(gap) < 0.05 || (goalKey === 'cut' && gap <= 0) || (goalKey === 'bulk' && gap >= 0);
+    }
+
+    var milestones = [
+      {
+        key: 'streak7',
+        icon: '🔥',
+        name: '七日连胜',
+        desc: '连续打卡 7 天',
+        progressText: '当前 ' + streak + '/7 天',
+        unlocked: streak >= 7
+      },
+      {
+        key: 'month30',
+        icon: '💎',
+        name: '坚持月度',
+        desc: '累计打卡满 30 天',
+        progressText: '已打卡 ' + totalCheckins + '/30 天',
+        unlocked: totalCheckins >= 30
+      },
+      {
+        key: 'weekFull',
+        icon: '📅',
+        name: '本周全勤',
+        desc: '单周打卡达计划天数（' + daysPerWeek + ' 次）',
+        progressText: '本周 ' + weekCheckins + '/' + daysPerWeek + ' 次',
+        unlocked: weekCheckins >= daysPerWeek
+      },
+      {
+        key: 'tonnage3k',
+        icon: '🏋️',
+        name: '钢铁吨位',
+        desc: '单次训练 ≥ 3000 kg 或累计 ≥ 10000 kg',
+        progressText: '最高单次 ' + maxSessionTonnage + ' kg',
+        unlocked: maxSessionTonnage >= 3000 || totalTonnage >= 10000
+      },
+      {
+        key: 'water3d',
+        icon: '💧',
+        name: '补水达人',
+        desc: '饮水达标满 3 天',
+        progressText: '达标 ' + waterSuccessDays + '/3 天',
+        unlocked: waterSuccessDays >= 3
+      },
+      {
+        key: 'weightGoal',
+        icon: '🎯',
+        name: '体重达标',
+        desc: '达成个人设定目标体重',
+        progressText: weightReached ? '已达成目标' : (isFinite(targetW) ? '目标 ' + round(targetW, 1) + ' kg' : '未设目标体重'),
+        unlocked: weightReached
+      }
+    ];
+
+    return {
+      year: yr,
+      yearWorkouts: yearWorkouts,
+      totalWorkouts: totalWorkouts,
+      autoGoal: autoGoal,
+      customGoal: customGoal,
+      annualGoal: annualGoal,
+      annualPercent: annualPercent,
+      milestones: milestones
+    };
+  }
+
+  /** 为 AI 私人教练生成脱敏计划摘要 System Prompt */
+  function buildAiContext(st, plan, program, extra) {
+    st = st || {};
+    extra = extra || {};
+    var lines = [
+      '你是 FitDaily 的专业私人健身与运动营养教练。请基于用户当前计划给出具体、可执行、简洁的中文建议。',
+      '安全准则：本建议仅供参考，不能替代医生或注册营养师；如用户描述急性疼痛、关节刺痛、胸闷头晕、慢性病或饮食障碍，必须建议停止训练并就医。'
+    ];
+    if (!extra.includeContext) {
+      return lines.join('\n');
+    }
+    var p = normalizeProfile(st.profile || {});
+    var goalLabel = (GOALS[p.goal] && GOALS[p.goal].label) || p.goal;
+    var actLabel = (ACTIVITY[p.activity] && ACTIVITY[p.activity].label) || p.activity;
+    var eqLabel = (EQUIPMENT[p.equipment] && EQUIPMENT[p.equipment].label) || p.equipment;
+    var expLabel = (EXPERIENCE[p.experience] && EXPERIENCE[p.experience].label) || p.experience;
+    var dietLabel = (DIET_PREF[p.diet] && DIET_PREF[p.diet].label) || p.diet;
+
+    lines.push('【用户档案】' + (p.sex === 'female' ? '女' : '男') + '，' + p.age + '岁，' +
+      p.height + 'cm，' + p.weight + 'kg' + (p.bodyFat ? ('，体脂 ' + p.bodyFat + '%') : '') +
+      '，目标：' + goalLabel + '，器械：' + eqLabel + '，活动：' + actLabel +
+      '，每周' + p.days + '练，经验：' + expLabel + '，饮食偏好：' + dietLabel + '。');
+
+    if (plan) {
+      lines.push('【基础营养】BMR ' + plan.bmr + ' kcal，TDEE ' + plan.tdee + ' kcal，基础目标 ' +
+        plan.target + ' kcal（蛋白 ' + plan.protein + 'g / 碳水 ' + plan.carbs + 'g / 脂肪 ' + plan.fat +
+        'g / 饮水 ' + plan.water + 'ml）。');
+    }
+    if (extra.todayNutrition && extra.todayNutrition.hasAdjustment) {
+      var tn = extra.todayNutrition;
+      lines.push('【今日动态目标】' + tn.target + ' kcal（蛋白 ' + tn.protein + 'g / 碳水 ' + tn.carbs +
+        'g / 脂肪 ' + tn.fat + 'g），原因：' + (tn.badges || []).join('、') + '。');
+    }
+    if (Array.isArray(program) && program.length) {
+      var progSummary = program.map(function (d, idx) {
+        var names = (d.exercises || []).map(function (ex) { return ex.name + '(' + ex.sets + 'x' + ex.reps + ')'; }).join('、');
+        return 'Day' + (idx + 1) + ' ' + d.title + '：' + names;
+      }).join('；');
+      lines.push('【当前训练计划】' + progSummary);
+    }
+    var sessions = Array.isArray(st.sessions) ? st.sessions : [];
+    if (sessions.length) {
+      var recentS = sessions.slice(-3).map(function (s) {
+        return (s.date || '') + ' ' + (s.dayTitle || '训练') + ' ' + toNum(s.setsCount, 0) + '组';
+      }).join('；');
+      lines.push('【近期训练】累计 ' + sessions.length + ' 次，最近：' + recentS);
+    }
+    var weights = Array.isArray(st.weights) ? st.weights : [];
+    if (weights.length) {
+      var sortedW = weights.slice().sort(function (a, b) { return a.date < b.date ? -1 : 1; }).slice(-3);
+      lines.push('【近期体重】' + sortedW.map(function (w) { return w.date + ':' + w.kg + 'kg'; }).join('、') +
+        (st.targetWeight ? ('（目标 ' + st.targetWeight + 'kg）') : ''));
+    }
+    return lines.join('\n');
+  }
+
+  /** 安全轻量 Markdown 转 HTML（先整体 HTML 转义，杜绝 XSS） */
+  function renderSafeMarkdown(md) {
+    var safe = escapeHtml(String(md == null ? '' : md)).replace(/\r\n?/g, '\n');
+    if (!safe) return '';
+    function formatInline(line) {
+      return line
+        .replace(/`([^`\n]+)`/g, '<code>$1</code>')
+        .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+    }
+    var lines = safe.split('\n');
+    var out = [];
+    var inList = false;
+    lines.forEach(function (raw) {
+      var line = raw.trim();
+      if (!line) {
+        if (inList) { out.push('</ul>'); inList = false; }
+        return;
+      }
+      var hMatch = /^#{1,4}\s+(.+)$/.exec(line);
+      if (hMatch) {
+        if (inList) { out.push('</ul>'); inList = false; }
+        out.push('<h4>' + formatInline(hMatch[1]) + '</h4>');
+        return;
+      }
+      var liMatch = /^(?:[-*]|\d+\.)\s+(.+)$/.exec(line);
+      if (liMatch) {
+        if (!inList) { out.push('<ul>'); inList = true; }
+        out.push('<li>' + formatInline(liMatch[1]) + '</li>');
+        return;
+      }
+      if (inList) { out.push('</ul>'); inList = false; }
+      out.push('<p>' + formatInline(line) + '</p>');
+    });
+    if (inList) out.push('</ul>');
+    return out.join('');
+  }
+
   var core = {
-    version: '1.3.1',
+    version: '1.4.0',
     ACTIVITY: ACTIVITY,
     GOALS: GOALS,
     EXPERIENCE: EXPERIENCE,
@@ -657,7 +1419,26 @@
     buildIcs: buildIcs,
     icsEscape: icsEscape,
     icsFold: icsFold,
-    icsStamp: icsStamp
+    icsStamp: icsStamp,
+
+    sessionTonnage: sessionTonnage,
+    lastExerciseLog: lastExerciseLog,
+    WARMUP_KEYS: WARMUP_KEYS,
+    isWarmupCompound: isWarmupCompound,
+    calcWarmupSets: calcWarmupSets,
+    EQUIP_LABELS: EQUIP_LABELS,
+    exerciseEquipType: exerciseEquipType,
+    exercisePattern: exercisePattern,
+    suggestSwaps: suggestSwaps,
+    buildExpressDay: buildExpressDay,
+    calcCarbCycle: calcCarbCycle,
+    calcCalorieBank: calcCalorieBank,
+    MUSCLE_RECOVERY_HOURS: MUSCLE_RECOVERY_HOURS,
+    MUSCLE_GROUP_NAMES: MUSCLE_GROUP_NAMES,
+    calcMuscleRecovery: calcMuscleRecovery,
+    evalAchievements: evalAchievements,
+    buildAiContext: buildAiContext,
+    renderSafeMarkdown: renderSafeMarkdown
   };
 
   FP.core = core;

@@ -2192,3 +2192,665 @@ html[data-theme="dark"] .session-gif img {
   color: var(--vw-ok);
   font-weight: 600;
 }
+
+/* ============================================================
+   20. v1.4 新增业务样式：训练增强 / 肌群热力图 / 饮食循环与银行 /
+       吨位切换 / 多维成就 / AI 教练抽屉
+   ============================================================ */
+.day-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  flex: 0 0 auto;
+}
+
+/* 肌群恢复热力图 */
+.recovery-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.8rem;
+}
+
+.recovery-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.55rem 0.9rem;
+  font-size: 0.75rem;
+  color: var(--vw-text-3);
+}
+
+.recovery-legend > span {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.recovery-dot {
+  display: inline-block;
+  width: 0.65rem;
+  height: 0.65rem;
+  border-radius: 50%;
+}
+
+.recovery-body-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.85rem;
+}
+
+.body-svg-box {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.75rem 0.5rem;
+  border: 1px solid var(--vw-line);
+  border-radius: var(--vw-r-sm);
+  background: var(--vw-glass-inset);
+}
+
+.body-svg {
+  width: min(10.5rem, 100%);
+  height: auto;
+  color: var(--vw-text-2);
+}
+
+.body-outline {
+  pointer-events: none;
+}
+
+.body-svg-label {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--vw-text-3);
+}
+
+.mg-part {
+  cursor: pointer;
+  stroke: rgba(15, 23, 42, 0.25);
+  stroke-width: 1.5;
+  transition: opacity 0.16s ease, stroke-width 0.16s ease, filter 0.16s ease;
+}
+
+.mg-part:hover {
+  filter: brightness(1.08);
+  stroke-width: 2.2;
+}
+
+.mg-ready {
+  fill: rgba(16, 185, 129, 0.62);
+}
+
+.mg-recovering {
+  fill: rgba(245, 158, 11, 0.68);
+}
+
+.mg-fatigued {
+  fill: rgba(239, 68, 68, 0.72);
+}
+
+.mg-selected {
+  stroke: var(--vw-accent);
+  stroke-width: 2.8;
+}
+
+.recovery-dot.mg-ready { background: #10b981; }
+.recovery-dot.mg-recovering { background: #f59e0b; }
+.recovery-dot.mg-fatigued { background: #ef4444; }
+
+.recovery-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.recovery-chip {
+  cursor: pointer;
+  border: 1px solid var(--vw-line);
+  background: var(--vw-glass-inset);
+  color: var(--vw-text-2);
+}
+
+.recovery-chip.mg-ready { border-color: rgba(16, 185, 129, 0.35); background: rgba(16, 185, 129, 0.12); color: #047857; }
+.recovery-chip.mg-recovering { border-color: rgba(245, 158, 11, 0.35); background: rgba(245, 158, 11, 0.14); color: #b45309; }
+.recovery-chip.mg-fatigued { border-color: rgba(239, 68, 68, 0.35); background: rgba(239, 68, 68, 0.14); color: #b91c1c; }
+.recovery-chip.mg-selected { box-shadow: 0 0 0 2px var(--vw-accent); }
+
+html[data-theme="dark"] .recovery-chip.mg-ready { color: #34d399; }
+html[data-theme="dark"] .recovery-chip.mg-recovering { color: #fbbf24; }
+html[data-theme="dark"] .recovery-chip.mg-fatigued { color: #fca5a5; }
+
+.recovery-detail {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.75rem 0.9rem;
+  font-size: 0.84rem;
+}
+
+/* 沉浸训练：平替、热身、负重记录 */
+.session-ex-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+}
+
+.session-swap-panel {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  padding: 0.65rem;
+  border: 1px solid var(--vw-line);
+  border-radius: var(--vw-r-sm);
+  background: var(--vw-glass-inset);
+  text-align: left;
+}
+
+.swap-title {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--vw-text-3);
+}
+
+.swap-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+  padding: 0.48rem 0.65rem;
+  border: 1px solid var(--vw-line);
+  border-radius: 0.65rem;
+  background: var(--vw-surface);
+  color: var(--vw-text);
+  font: inherit;
+  font-size: 0.82rem;
+  text-align: left;
+  cursor: pointer;
+}
+
+.swap-item:hover {
+  border-color: var(--vw-accent);
+}
+
+.swap-meta {
+  display: block;
+  font-size: 0.72rem;
+  color: var(--vw-text-3);
+}
+
+.session-warmup {
+  width: 100%;
+  padding: 0.5rem 0.75rem;
+  border: 1px dashed rgba(99, 102, 241, 0.35);
+  border-radius: var(--vw-r-sm);
+  background: var(--vw-grad-soft);
+  text-align: left;
+}
+
+.session-warmup-sum {
+  cursor: pointer;
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: var(--vw-accent-ink);
+}
+
+.session-warmup-body {
+  margin-top: 0.45rem;
+}
+
+.warmup-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.warmup-chip {
+  padding: 0.24rem 0.55rem;
+  border: 1px solid var(--vw-line);
+  border-radius: var(--vw-pill);
+  background: var(--vw-surface);
+  font-size: 0.74rem;
+  color: var(--vw-text-2);
+}
+
+.warmup-chip small {
+  color: var(--vw-text-3);
+}
+
+.session-load-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 0.85fr);
+  gap: 0.65rem;
+  width: 100%;
+  text-align: left;
+}
+
+.session-load-field {
+  display: flex;
+  flex-direction: column;
+  gap: 0.28rem;
+  min-width: 0;
+}
+
+.session-step-group {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.session-step-btn {
+  flex: 0 0 auto;
+  min-width: 2.3rem;
+  padding: 0.45rem 0.6rem;
+}
+
+/* 饮食：碳水循环 & 周热量银行 */
+.diet-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.carb-cycle-bar {
+  margin: 0.65rem 0 0;
+  padding: 0.7rem 0.85rem;
+  border: 1px solid var(--vw-line);
+  border-radius: var(--vw-r-sm);
+  background: var(--vw-glass-inset);
+}
+
+.carb-cycle-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.carb-cycle-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem;
+}
+
+.carb-cycle-meta {
+  margin: 0.4rem 0 0;
+  font-size: 0.76rem;
+  color: var(--vw-text-3);
+}
+
+.bank-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.65rem;
+  margin-top: 0.5rem;
+}
+
+.bank-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 0.18rem;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--vw-line);
+  border-radius: var(--vw-r-sm);
+  background: var(--vw-glass-inset);
+}
+
+.bank-stat span {
+  font-size: 0.74rem;
+  color: var(--vw-text-3);
+}
+
+.bank-stat b {
+  font-size: 1.05rem;
+  font-weight: 800;
+  color: var(--vw-text);
+  font-variant-numeric: tabular-nums;
+}
+
+.bank-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  margin-top: 0.8rem;
+}
+
+.bank-action-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.bank-form {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.bank-form input {
+  width: 7.5rem;
+  padding: 0.36rem 0.55rem;
+  font-size: 0.82rem;
+}
+
+.bank-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  margin: 0.8rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.bank-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding: 0.48rem 0.65rem;
+  border: 1px solid var(--vw-line);
+  border-radius: var(--vw-r-sm);
+  background: var(--vw-glass-inset);
+  font-size: 0.8rem;
+}
+
+.bank-item-info {
+  color: var(--vw-text-2);
+}
+
+.bank-badge {
+  display: inline-block;
+  padding: 0.1rem 0.42rem;
+  border-radius: var(--vw-pill);
+  background: var(--vw-grad-soft);
+  color: var(--vw-accent-ink);
+  font-size: 0.72rem;
+  font-weight: 700;
+}
+
+/* 体重页容量趋势标题与维度切换 */
+.volume-chart-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.55rem;
+}
+
+.volume-chart-head .panel-title {
+  margin: 0;
+}
+
+/* 成就页目标控制与多维里程碑 */
+.achievement-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  margin-top: 0.8rem;
+  padding: 0.7rem 0.85rem;
+}
+
+.achievement-goal-note {
+  font-size: 0.82rem;
+  color: var(--vw-text-2);
+}
+
+.achievement-goal-form {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.achievement-goal-form input {
+  width: 5.5rem;
+  padding: 0.36rem 0.55rem;
+  font-size: 0.84rem;
+}
+
+.milestone-section {
+  margin-top: 1.4rem;
+}
+
+.milestone-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(11.5rem, 1fr));
+  gap: 0.75rem;
+}
+
+.milestone-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.85rem;
+  border: 1px solid var(--vw-line);
+  border-radius: var(--vw-r-sm);
+  background: var(--vw-glass-inset);
+}
+
+.milestone-item.is-unlocked {
+  border-color: rgba(16, 185, 129, 0.35);
+  background: var(--vw-grad-soft);
+}
+
+.milestone-item.locked {
+  opacity: 0.72;
+}
+
+.milestone-ico {
+  font-size: 1.4rem;
+  line-height: 1.2;
+}
+
+.milestone-prog {
+  margin-top: auto;
+  padding-top: 0.25rem;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--vw-accent-ink);
+}
+
+/* AI 私人教练浮层 */
+.ai-overlay {
+  z-index: 125;
+}
+
+.ai-card {
+  width: min(40rem, 100%);
+  max-height: min(88dvh, 48rem);
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 1.2rem;
+}
+
+.ai-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.6rem;
+  padding-right: 2.3rem;
+}
+
+.ai-head .edit-title {
+  margin: 0 0 0.15rem;
+  padding-right: 0;
+}
+
+.ai-head-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex-shrink: 0;
+}
+
+.ai-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.ai-ctx-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.78rem;
+  color: var(--vw-text-2);
+  cursor: pointer;
+}
+
+.ai-config {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 0.75rem;
+}
+
+.ai-presets {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.ai-messages {
+  flex: 1 1 auto;
+  min-height: 12rem;
+  max-height: 22rem;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  padding: 0.75rem;
+  border: 1px solid var(--vw-line);
+  border-radius: var(--vw-r-sm);
+  background: var(--vw-glass-inset);
+}
+
+.ai-empty {
+  margin: auto 0;
+  text-align: center;
+  font-size: 0.82rem;
+  color: var(--vw-text-3);
+}
+
+.ai-msg {
+  max-width: 90%;
+  padding: 0.6rem 0.85rem;
+  border-radius: var(--vw-r-sm);
+  font-size: 0.84rem;
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+
+.ai-msg-user {
+  align-self: flex-end;
+  background: var(--vw-grad);
+  color: #fff;
+}
+
+.ai-msg-assistant {
+  align-self: flex-start;
+  border: 1px solid var(--vw-line);
+  background: var(--vw-surface);
+  color: var(--vw-text);
+}
+
+.ai-msg-role {
+  font-size: 0.68rem;
+  font-weight: 700;
+  opacity: 0.75;
+  margin-bottom: 0.2rem;
+}
+
+.ai-msg-body p {
+  margin: 0 0 0.4rem;
+}
+
+.ai-msg-body p:last-child {
+  margin-bottom: 0;
+}
+
+.ai-msg-body ul {
+  margin: 0.25rem 0 0.4rem;
+  padding-left: 1.1rem;
+}
+
+.ai-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.ai-quick-btn {
+  cursor: pointer;
+  white-space: normal;
+  text-align: left;
+}
+
+.ai-offline {
+  margin: 0;
+  padding: 0.45rem 0.65rem;
+  border-radius: 0.5rem;
+  background: rgba(245, 158, 11, 0.14);
+  color: #b45309;
+  font-size: 0.76rem;
+}
+
+.ai-form {
+  display: flex;
+  align-items: flex-end;
+  gap: 0.5rem;
+}
+
+.ai-form textarea {
+  flex: 1 1 auto;
+  min-height: 2.8rem;
+  max-height: 7rem;
+}
+
+.ai-form-actions {
+  display: flex;
+  flex-shrink: 0;
+  gap: 0.35rem;
+}
+
+.ai-disclaimer {
+  margin: 0;
+  font-size: 0.7rem;
+  color: var(--vw-text-3);
+}
+
+@media (max-width: 34rem) {
+  .recovery-body-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .bank-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .session-load-row {
+    grid-template-columns: 1fr;
+  }
+
+  .day-head-actions {
+    width: 100%;
+  }
+
+  .day-head-actions .btn {
+    flex: 1 1 auto;
+  }
+}

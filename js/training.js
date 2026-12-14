@@ -44,7 +44,8 @@
     lastNotifyKey: '',
     audio: null,
     wakeLock: null,
-    lastFocus: null
+    lastFocus: null,
+    selectedMuscle: null
   };
 
   /* ------------------------------------------------------------------ *
@@ -503,7 +504,10 @@
       (day.muscles ? '<small>' + esc(day.muscles) + '</small>' : '') + '</span>' +
       '<span class="chev" aria-hidden="true">▾</span>' +
       '</button>' +
-      '<button type="button" class="btn btn-primary" data-act="start" data-day="' + dayIndex + '">开始训练</button>' +
+      '<div class="day-head-actions">' +
+        '<button type="button" class="btn btn-soft btn-sm" data-act="start-express" data-day="' + dayIndex + '" title="状态差或只有20分钟时的保底模式">⚡ 20分钟保底</button>' +
+        '<button type="button" class="btn btn-primary" data-act="start" data-day="' + dayIndex + '">开始训练</button>' +
+      '</div>' +
       '</div>';
     html += '<div class="day-body" id="dayBody-' + dayIndex + '">';
     if (day.note) html += '<p class="coverage-note">' + esc(day.note) + '</p>';
@@ -518,11 +522,116 @@
     return html;
   }
 
+  function musclePartSvg(tag, attrs, key, groups, selected) {
+    var info = groups[key] || { label: key, recoveryPct: 100, status: 'ready' };
+    var cls = 'mg-part mg-' + info.status + (selected === key ? ' mg-selected' : '');
+    return '<' + tag + ' ' + attrs + ' ' + clsAttr(cls) +
+      ' data-act="muscle-info" data-group="' + esc(key) + '" tabindex="0" role="button" aria-label="' +
+      esc(info.label + '：恢复度 ' + info.recoveryPct + '%') + '"></' + tag + '>';
+  }
+
+  function findDaysForMuscle(prog, groupKey) {
+    var matches = [];
+    (prog || []).forEach(function (day, idx) {
+      var hit = (day.exercises || []).some(function (ex) { return groupOf(ex) === groupKey; });
+      if (hit) matches.push({ day: day, idx: idx });
+    });
+    return matches;
+  }
+
+  function recoveryHeatmapHtml(prog) {
+    var c = coreRef();
+    if (typeof c.calcMuscleRecovery !== 'function') return '';
+    var rec = c.calcMuscleRecovery(state().sessions, Date.now());
+    var g = rec.groups || {};
+    var sel = S.selectedMuscle;
+
+    var frontSvg =
+      '<svg class="body-svg" viewBox="0 0 180 290" aria-label="人体正面肌群恢复图">' +
+        '<g class="body-outline" fill="none" stroke="currentColor" stroke-width="2" opacity="0.24">' +
+          '<circle cx="90" cy="28" r="17"/>' +
+          '<path d="M52,58 L128,58 L138,132 L120,136 L116,158 L64,158 L60,136 L42,132 Z"/>' +
+          '<path d="M64,158 L56,272 M86,162 L82,272 M116,158 L124,272 M94,162 L98,272"/>' +
+        '</g>' +
+        musclePartSvg('rect', 'x="36" y="56" width="22" height="22" rx="8"', 'shoulders', g, sel) +
+        musclePartSvg('rect', 'x="122" y="56" width="22" height="22" rx="8"', 'shoulders', g, sel) +
+        musclePartSvg('rect', 'x="60" y="60" width="28" height="28" rx="6"', 'chest', g, sel) +
+        musclePartSvg('rect', 'x="92" y="60" width="28" height="28" rx="6"', 'chest', g, sel) +
+        musclePartSvg('rect', 'x="35" y="82" width="18" height="36" rx="7"', 'biceps', g, sel) +
+        musclePartSvg('rect', 'x="127" y="82" width="18" height="36" rx="7"', 'biceps', g, sel) +
+        musclePartSvg('rect', 'x="69" y="92" width="42" height="54" rx="8"', 'core', g, sel) +
+        musclePartSvg('rect', 'x="62" y="156" width="24" height="62" rx="9"', 'quads', g, sel) +
+        musclePartSvg('rect', 'x="94" y="156" width="24" height="62" rx="9"', 'quads', g, sel) +
+      '</svg>';
+
+    var backSvg =
+      '<svg class="body-svg" viewBox="0 0 180 290" aria-label="人体背面肌群恢复图">' +
+        '<g class="body-outline" fill="none" stroke="currentColor" stroke-width="2" opacity="0.24">' +
+          '<circle cx="90" cy="28" r="17"/>' +
+          '<path d="M52,58 L128,58 L138,132 L120,136 L116,158 L64,158 L60,136 L42,132 Z"/>' +
+          '<path d="M64,158 L56,272 M86,162 L82,272 M116,158 L124,272 M94,162 L98,272"/>' +
+        '</g>' +
+        musclePartSvg('rect', 'x="36" y="56" width="22" height="22" rx="8"', 'shoulders', g, sel) +
+        musclePartSvg('rect', 'x="122" y="56" width="22" height="22" rx="8"', 'shoulders', g, sel) +
+        musclePartSvg('path', 'd="M60,58 L120,58 L112,126 L68,126 Z"', 'back', g, sel) +
+        musclePartSvg('rect', 'x="35" y="82" width="18" height="36" rx="7"', 'triceps', g, sel) +
+        musclePartSvg('rect', 'x="127" y="82" width="18" height="36" rx="7"', 'triceps', g, sel) +
+        musclePartSvg('rect', 'x="61" y="144" width="26" height="64" rx="10"', 'glutes_hams', g, sel) +
+        musclePartSvg('rect', 'x="93" y="144" width="26" height="64" rx="10"', 'glutes_hams', g, sel) +
+        musclePartSvg('rect', 'x="63" y="216" width="20" height="44" rx="8"', 'calves', g, sel) +
+        musclePartSvg('rect', 'x="97" y="216" width="20" height="44" rx="8"', 'calves', g, sel) +
+      '</svg>';
+
+    var chips = (rec.list || []).map(function (item) {
+      var cls = 'chip recovery-chip mg-' + item.status + (sel === item.key ? ' mg-selected' : '');
+      return '<button type="button" ' + clsAttr(cls) + ' data-act="muscle-info" data-group="' + esc(item.key) + '">' +
+        esc(item.label) + ' <b>' + item.recoveryPct + '%</b></button>';
+    }).join('');
+
+    var detailHtml = '';
+    if (sel && g[sel]) {
+      var info = g[sel];
+      var statusText = info.status === 'ready' ? '已满血，适合安排训练' : (info.status === 'recovering' ? '恢复中' : '刚练完，建议继续休息');
+      var timeHint = info.hoursAgo !== null
+        ? ('距上次训练约 ' + info.hoursAgo + ' 小时' + (info.remainingHours > 0 ? ' · 预计还需 ' + info.remainingHours + ' 小时完全恢复' : ''))
+        : '近 7 天暂无训练负荷记录';
+      var dayLinks = findDaysForMuscle(prog, sel).slice(0, 2).map(function (m) {
+        return '<button type="button" class="btn btn-primary btn-sm" data-act="start" data-day="' + m.idx + '">练 Day ' +
+          (m.idx + 1) + ' · ' + esc(m.day.title) + '</button>';
+      }).join('');
+      detailHtml = '<div class="recovery-detail glass-inset">' +
+        '<div><strong>' + esc(info.label) + '</strong> · 恢复度 <b>' + info.recoveryPct + '%</b>（' + esc(statusText) + '）' +
+        '<p class="coverage-note">' + esc(timeHint) + '</p></div>' +
+        (dayLinks ? '<div class="quick-links">' + dayLinks + '</div>' : '') +
+      '</div>';
+    } else {
+      detailHtml = '<p class="coverage-note">点击人体图部位或下方肌群标签，可查看恢复时长并直达对应训练日。</p>';
+    }
+
+    return '<section class="panel recovery-card">' +
+      '<div class="coverage-head">' +
+        '<h4>肌群恢复热力图（近 7 天）</h4>' +
+        '<div class="recovery-legend">' +
+          '<span><i class="recovery-dot mg-ready" aria-hidden="true"></i>满血 ≥90%</span>' +
+          '<span><i class="recovery-dot mg-recovering" aria-hidden="true"></i>恢复中</span>' +
+          '<span><i class="recovery-dot mg-fatigued" aria-hidden="true"></i>疲劳 &lt;45%</span>' +
+        '</div>' +
+      '</div>' +
+      '<div class="recovery-body-grid">' +
+        '<div class="body-svg-box">' + frontSvg + '<span class="body-svg-label">正面</span></div>' +
+        '<div class="body-svg-box">' + backSvg + '<span class="body-svg-label">背面</span></div>' +
+      '</div>' +
+      '<div class="recovery-chips">' + chips + '</div>' +
+      detailHtml +
+    '</section>';
+  }
+
   function renderTrainingHtml(prog) {
     if (!prog || !prog.length) return emptyHtml();
     var profil = state().profile || {};
     var html = planIntroHtml(prog, profil);
     html += coverageHtml(prog, profil);
+    html += recoveryHeatmapHtml(prog);
     prog.forEach(function (day, i) { html += dayCardHtml(day, i); });
     return html;
   }
@@ -958,28 +1067,136 @@
    * 沉浸式训练
    * ------------------------------------------------------------------ */
 
-  function openSession(dayIndex) {
+  function loadExerciseDefaults(exIdx) {
+    var s = S.session;
+    if (!s || !s.exercises[exIdx]) return;
+    var ex = s.exercises[exIdx];
+    var c = coreRef();
+    var st = state();
+    var unit = (FP.util && FP.util.weightUnit) ? FP.util.weightUnit() : 'kg';
+    var last = c.lastExerciseLog ? c.lastExerciseLog(st.sessions, ex.key, ex.name) : null;
+
+    var unitEl = getEl('sessionWeightUnit');
+    if (unitEl) unitEl.textContent = unit === 'jin' ? '斤' : 'kg';
+
+    var wInput = getEl('sessionWeightInput');
+    if (wInput) {
+      wInput.step = unit === 'jin' ? '1' : '0.5';
+      if (last && last.weightKg > 0) {
+        wInput.value = String(FP.util && FP.util.unitWeightValue ? FP.util.unitWeightValue(last.weightKg) : last.weightKg);
+      } else {
+        wInput.value = '';
+      }
+    }
+
+    var rInput = getEl('sessionRepsInput');
+    if (rInput) {
+      var defReps = (last && last.reps > 0)
+        ? last.reps
+        : Math.max(1, Math.round(c.parseReps ? c.parseReps(ex.reps) : 10) || 10);
+      rInput.value = String(defReps);
+    }
+  }
+
+  function readSessionInputs(ex) {
+    var c = coreRef();
+    var wInput = getEl('sessionWeightInput');
+    var rInput = getEl('sessionRepsInput');
+    var rawW = toNum(wInput && wInput.value, 0);
+    var weightKg = (FP.util && FP.util.kgFromInput && isFinite(rawW) && rawW > 0)
+      ? FP.util.kgFromInput(rawW)
+      : Math.max(0, isFinite(rawW) ? rawW : 0);
+    weightKg = c.round ? c.round(Math.max(0, weightKg), 1) : Math.max(0, weightKg);
+    var defReps = Math.max(1, Math.round(c.parseReps ? c.parseReps(ex && ex.reps) : 10) || 10);
+    var rawR = toNum(rInput && rInput.value, defReps);
+    var reps = Math.round(clampNum(isFinite(rawR) && rawR > 0 ? rawR : defReps, 1, 200));
+    return { weightKg: weightKg, reps: reps };
+  }
+
+  function renderSessionWarmup(ex) {
+    var wrap = getEl('sessionWarmup');
+    var body = getEl('sessionWarmupBody');
+    var s = S.session;
+    if (!wrap || !body || !s) return;
+    var c = coreRef();
+    var done = s.done[s.exIdx] || 0;
+    if (!c.isWarmupCompound || !c.isWarmupCompound(ex) || done > 0) {
+      wrap.hidden = true;
+      return;
+    }
+    var inp = readSessionInputs(ex);
+    var unit = (FP.util && FP.util.weightUnit) ? FP.util.weightUnit() : 'kg';
+    var res = c.calcWarmupSets(inp.weightKg, unit);
+    wrap.hidden = false;
+    if (res.sets && res.sets.length) {
+      body.innerHTML = '<div class="warmup-chips">' + res.sets.map(function (st) {
+        return '<span class="warmup-chip"><b>' + st.pct + '%</b> ' + esc(st.display) + ' <small>' + esc(st.note) + '</small></span>';
+      }).join('') + '</div>';
+    } else {
+      body.innerHTML = '<p class="coverage-note">' + esc(res.emptyTip) + '</p>';
+    }
+  }
+
+  function renderSwapPanel() {
+    var panel = getEl('sessionSwapPanel');
+    var s = S.session;
+    if (!panel || !s || panel.hidden) return;
+    var ex = s.exercises[s.exIdx];
+    var c = coreRef();
+    var all = [];
+    try { all = (FP.exerciseList && FP.exerciseList()) || []; } catch (e) { all = []; }
+    var equip = (state().profile && state().profile.equipment) || 'gym';
+    var exclude = s.exercises.map(function (x) { return x && x.key; });
+    var swaps = c.suggestSwaps ? c.suggestSwaps(ex, all, equip, exclude) : [];
+    if (!swaps.length) {
+      panel.innerHTML = '<p class="coverage-note">暂无同肌群的其它器械平替动作。</p>';
+      return;
+    }
+    panel.innerHTML = '<div class="swap-title">器械被占？点选一个平替（仅替换本次）：</div>' +
+      swaps.map(function (item) {
+        return '<button type="button" class="swap-item" data-swap-key="' + esc(item.key) + '">' +
+          '<span><b>' + esc(item.name) + '</b><small class="swap-meta">' + esc(item.equipLabel) + ' · ' + esc(item.muscle) + '</small></span>' +
+          '<span class="badge">替换</span></button>';
+      }).join('');
+  }
+
+  function openSession(dayIndex, options) {
+    options = options || {};
     var prog = program();
-    if (!prog || !prog[dayIndex]) { toast('找不到当天的训练安排，请重新生成计划', true); return; }
-    var day = prog[dayIndex];
+    var day = options.customDay || (prog && prog[dayIndex]);
+    if (!day) { toast('找不到当天的训练安排，请重新生成计划', true); return; }
     if (!day.exercises || !day.exercises.length) { toast('这一天没有可训练的动作', true); return; }
     S.session = {
       dayIndex: dayIndex,
-      dayTitle: day.title,
+      dayTitle: (options.express ? '⚡ 保底 · ' : '') + day.title,
+      express: !!options.express,
       exercises: day.exercises.slice(),
       exIdx: 0,
       done: day.exercises.map(function () { return 0; }),
+      logs: day.exercises.map(function () { return []; }),
       resting: false,
       restEnd: 0,
       restTotal: 0,
       startedAt: Date.now()
     };
+    var swapPanel = getEl('sessionSwapPanel');
+    if (swapPanel) swapPanel.hidden = true;
+    loadExerciseDefaults(0);
     showOverlay(getEl('sessionOverlay'));
     requestWakeLock();
     ensureAudio();
     renderSession();
     var doneBtn = getEl('sessionDoneBtn');
     if (doneBtn && doneBtn.focus) { try { doneBtn.focus(); } catch (e) { /* 忽略 */ } }
+  }
+
+  function startExpress(dayIndex) {
+    var prog = program();
+    if (!prog || !prog[dayIndex]) { toast('找不到当天的训练安排，请先生成计划', true); return; }
+    var c = coreRef();
+    var day = c.buildExpressDay ? c.buildExpressDay(prog[dayIndex]) : prog[dayIndex];
+    openSession(dayIndex, { express: true, customDay: day });
+    toast('已开启 20 分钟保底模式（约 ' + (day.estMinutes || 18) + ' 分钟，完成仍可打卡）');
   }
 
   function setSessionImage(ex) {
@@ -1008,6 +1225,8 @@
     text(getEl('sessionMeta'), [ex.muscle, num(ex.sets) + ' 组 × ' + (ex.reps || '—'),
       '组间休息 ' + num(ex.rest) + ' 秒'].filter(Boolean).join(' · '));
     text(getEl('sessionSetInfo'), '第 ' + (done + 1) + ' / ' + num(ex.sets) + ' 组');
+    renderSessionWarmup(ex);
+    renderSwapPanel();
 
     var rest = getEl('sessionRest');
     if (rest) rest.hidden = !s.resting;
@@ -1017,9 +1236,11 @@
     var doneBtn = getEl('sessionDoneBtn');
     var skipBtn = getEl('sessionSkipBtn');
     var undoBtn = getEl('sessionUndoBtn');
+    var loadRow = getEl('sessionLoadRow');
     if (doneBtn) doneBtn.hidden = !!s.resting;
     if (skipBtn) skipBtn.hidden = !s.resting;
     if (undoBtn) undoBtn.hidden = totalDone <= 0;
+    if (loadRow) loadRow.hidden = !!s.resting;
     if (s.resting) ensureTicker();
     else stopTickerIfIdle();
   }
@@ -1038,14 +1259,22 @@
     var s = S.session;
     if (!s) return;
     if (s.resting) { sessionSkip(); return; }
+    var ex = s.exercises[s.exIdx];
+    var inp = readSessionInputs(ex);
+    if (!Array.isArray(s.logs[s.exIdx])) s.logs[s.exIdx] = [];
+    s.logs[s.exIdx].push({ weightKg: inp.weightKg, reps: inp.reps });
+
     s.done[s.exIdx] = (s.done[s.exIdx] || 0) + 1;
-    if (s.done[s.exIdx] < toNum(s.exercises[s.exIdx].sets, 1)) {
-      startRest(s.exercises[s.exIdx].rest);
+    if (s.done[s.exIdx] < toNum(ex.sets, 1)) {
+      startRest(ex.rest);
       renderSession();
       return;
     }
     s.exIdx++;
     if (s.exIdx >= s.exercises.length) { finishSession(false); return; }
+    var swapPanel = getEl('sessionSwapPanel');
+    if (swapPanel) swapPanel.hidden = true;
+    loadExerciseDefaults(s.exIdx);
     renderSession();
   }
 
@@ -1056,12 +1285,27 @@
     renderSession();
   }
 
+  function restoreInputsFromRecord(rec) {
+    if (!rec) return;
+    var unit = (FP.util && FP.util.weightUnit) ? FP.util.weightUnit() : 'kg';
+    var wInput = getEl('sessionWeightInput');
+    var rInput = getEl('sessionRepsInput');
+    if (wInput) {
+      wInput.value = rec.weightKg > 0
+        ? String(unit === 'jin' ? coreRef().kgToJin(rec.weightKg) : rec.weightKg)
+        : '';
+    }
+    if (rInput && rec.reps > 0) rInput.value = String(rec.reps);
+  }
+
   function sessionUndo() {
     var s = S.session;
     if (!s) return;
     s.resting = false;
     if ((s.done[s.exIdx] || 0) > 0) {
       s.done[s.exIdx] -= 1;
+      var popped = Array.isArray(s.logs[s.exIdx]) ? s.logs[s.exIdx].pop() : null;
+      restoreInputsFromRecord(popped);
       renderSession();
       toast('已撤回上一组');
       return;
@@ -1070,6 +1314,9 @@
       if ((s.done[i] || 0) > 0) {
         s.exIdx = i;
         s.done[i] -= 1;
+        var prevPop = Array.isArray(s.logs[i]) ? s.logs[i].pop() : null;
+        loadExerciseDefaults(i);
+        restoreInputsFromRecord(prevPop);
         renderSession();
         toast('已撤回上一组');
         return;
@@ -1085,14 +1332,17 @@
     s.exercises.forEach(function (ex, i) {
       var n = s.done[i] || 0;
       if (n > 0) {
+        var recs = Array.isArray(s.logs[i]) ? s.logs[i].slice(0, n) : [];
         sets.push({
           name: ex.name, sets: n, reps: ex.reps || '',
-          key: ex.key || '', group: ex.group || '', muscle: ex.muscle || ''
+          key: ex.key || '', group: ex.group || '', muscle: ex.muscle || '',
+          records: recs
         });
         totalSets += n;
       }
     });
     var dayTitle = s.dayTitle;
+    var isExpress = !!s.express;
     // 训练时长（分钟）：开始训练时记录过 startedAt
     var durationMin = Math.max(1, Math.round((Date.now() - (s.startedAt || Date.now())) / 60000));
     S.session = null;
@@ -1106,6 +1356,7 @@
     }
     var c = coreRef();
     var volume = Math.round(toNum(c.sessionVolume ? c.sessionVolume(sets) : 0, 0));
+    var tonnage = Math.round(toNum(c.sessionTonnage ? c.sessionTonnage(sets) : 0, 0));
     var st = state();
     // 热量估算（MET × 体重 × 时长）
     var energy = c.estimateCalories
@@ -1121,6 +1372,8 @@
       exercisesCount: sets.length,
       durationMin: durationMin,
       volume: volume,
+      tonnage: tonnage,
+      express: isExpress,
       kcal: energy.kcal,
       met: energy.met
     });
@@ -1130,7 +1383,8 @@
     if (!st.checkins[today]) st.checkins[today] = dayTitle || '训练';
     save();
     renderAll();
-    toast((aborted ? '已记录本次训练' : '训练完成，已记录') + '：' + totalSets + ' 组 · 用时 ' +
+    var tonText = tonnage > 0 ? (' · 吨位 ' + (FP.util && FP.util.unitWeight ? FP.util.unitWeight(tonnage) : (tonnage + ' kg'))) : '';
+    toast((aborted ? '已记录本次训练' : '训练完成，已记录') + '：' + totalSets + ' 组' + tonText + ' · 用时 ' +
       durationMin + ' 分钟 · 约 ' + energy.kcal + ' kcal');
   }
 
@@ -1504,6 +1758,13 @@
     return node.closest(sel);
   }
 
+  function selectMuscle(groupKey) {
+    if (!groupKey) return;
+    S.selectedMuscle = S.selectedMuscle === groupKey ? null : groupKey;
+    var tc = getEl('trainingContent');
+    if (tc && FP.state) tc.innerHTML = renderTrainingHtml(program());
+  }
+
   function onClick(e) {
     var t = closest(e.target, '[data-act]');
     if (!t) return;
@@ -1511,6 +1772,8 @@
     switch (act) {
       case 'toggle': toggleDay(Number(t.getAttribute('data-day'))); break;
       case 'start': openSession(Number(t.getAttribute('data-day'))); break;
+      case 'start-express': startExpress(Number(t.getAttribute('data-day'))); break;
+      case 'muscle-info': selectMuscle(t.getAttribute('data-group')); break;
       case 'timer': openTimer(t.getAttribute('data-rest'), t.getAttribute('data-name')); break;
       case 'edit': openEdit(t.getAttribute('data-slot')); break;
       case 'del': deleteExercise(t.getAttribute('data-slot')); break;
@@ -1568,6 +1831,13 @@
     var cc = getEl('calendarContent');
     if (tc) {
       tc.addEventListener('click', onClick);
+      tc.addEventListener('keydown', function (e) {
+        if (e.key !== 'Enter' && e.key !== ' ') return;
+        var t = closest(e.target, '[data-act="muscle-info"]');
+        if (!t) return;
+        if (e.preventDefault) e.preventDefault();
+        selectMuscle(t.getAttribute('data-group'));
+      });
       tc.addEventListener('error', onImgErrorCapture, true);
     }
     if (cc) {
@@ -1611,6 +1881,72 @@
       if (close) close.addEventListener('click', function () { endSession(true); });
       var gif = getEl('sessionGif');
       if (gif) gif.addEventListener('error', function () { handleImgError(gif); });
+
+      var swapBtn = getEl('sessionSwapBtn');
+      if (swapBtn) {
+        swapBtn.addEventListener('click', function () {
+          var panel = getEl('sessionSwapPanel');
+          if (!panel) return;
+          panel.hidden = !panel.hidden;
+          if (!panel.hidden) renderSwapPanel();
+        });
+      }
+      var swapPanel = getEl('sessionSwapPanel');
+      if (swapPanel) {
+        swapPanel.addEventListener('click', function (e) {
+          var btn = closest(e.target, '[data-swap-key]');
+          if (!btn || !S.session) return;
+          var key = btn.getAttribute('data-swap-key');
+          var def = exerciseByKey(key);
+          if (!def) return;
+          var cur = S.session.exercises[S.session.exIdx] || {};
+          var img = def.img !== undefined ? def.img : ('img/' + (def.imageKey || def.key) + '.webp');
+          S.session.exercises[S.session.exIdx] = {
+            slot: cur.slot,
+            idx: cur.idx,
+            key: def.key,
+            name: def.name,
+            muscle: def.muscle || cur.muscle || '',
+            group: def.group || cur.group || '',
+            sets: cur.sets,
+            reps: def.reps || cur.reps || '8-12',
+            rest: def.rest || cur.rest || 90,
+            tip: def.tip || '',
+            mistake: def.mistake || '',
+            fix: def.fix || '',
+            img: img,
+            demo: img ? 'https://lihua2779.github.io/fit-plan/' + img : ''
+          };
+          swapPanel.hidden = true;
+          loadExerciseDefaults(S.session.exIdx);
+          renderSession();
+          toast('已临时替换为「' + def.name + '」（不影响原计划）');
+        });
+      }
+
+      var wInput = getEl('sessionWeightInput');
+      var wMinus = getEl('sessionWeightMinus');
+      var wPlus = getEl('sessionWeightPlus');
+      if (wInput) {
+        wInput.addEventListener('input', function () {
+          if (S.session && S.session.exercises[S.session.exIdx]) {
+            renderSessionWarmup(S.session.exercises[S.session.exIdx]);
+          }
+        });
+      }
+      function stepSessionWeight(delta) {
+        if (!wInput) return;
+        var unit = (FP.util && FP.util.weightUnit) ? FP.util.weightUnit() : 'kg';
+        var step = unit === 'jin' ? 5 : 2.5;
+        var cur = toNum(wInput.value, 0);
+        var next = Math.max(0, (isFinite(cur) ? cur : 0) + (delta > 0 ? step : -step));
+        wInput.value = next > 0 ? String(coreRef().round ? coreRef().round(next, 1) : next) : '';
+        if (S.session && S.session.exercises[S.session.exIdx]) {
+          renderSessionWarmup(S.session.exercises[S.session.exIdx]);
+        }
+      }
+      if (wMinus) wMinus.addEventListener('click', function () { stepSessionWeight(-1); });
+      if (wPlus) wPlus.addEventListener('click', function () { stepSessionWeight(1); });
     }
 
     // 组间计时器
@@ -1702,6 +2038,7 @@
 
   FP.training = {
     init: init,
-    render: render
+    render: render,
+    startExpress: startExpress
   };
 })(typeof window !== 'undefined' ? window : globalThis);

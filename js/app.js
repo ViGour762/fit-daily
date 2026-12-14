@@ -12,7 +12,7 @@
   var STORAGE_KEY = 'fitdaily-state';
   var THEME_KEY = 'fitdaily-theme';
   var FONT_KEY = 'fitdaily-font';
-  var APP_VERSION = '1.3.1';
+  var APP_VERSION = '1.4.0';
 
   var VIEWS = ['home', 'training', 'diet', 'weight', 'achievements', 'settings'];
 
@@ -86,9 +86,19 @@
       targetWeight: null,
       sessions: [],
       customFoods: [],
+      waterLogs: {},
+      calorieBank: { entries: [] },
+      carbCycle: { enabled: false, highPct: 12 },
+      achievements: { customGoal: null },
+      ai: {
+        baseUrl: 'https://api.deepseek.com/v1',
+        model: 'deepseek-chat',
+        includeContext: true,
+        history: []
+      },
       settings: {
         theme: 'light', font: 16, weightUnit: 'kg', heightUnit: 'cm',
-        waterInterval: 60, waterOn: false
+        waterInterval: 60, waterOn: false, volumeMetric: 'sets'
       },
       proteinSource: 0,
       ui: { view: 'home', month: null }
@@ -100,14 +110,23 @@
     var def = defaultState();
     if (!raw || typeof raw !== 'object') return def;
     var st = JSON.parse(JSON.stringify(def));
-    ['profile', 'settings', 'schedule', 'ui'].forEach(function (k) {
+    ['profile', 'settings', 'schedule', 'ui', 'carbCycle', 'achievements'].forEach(function (k) {
       if (raw[k] && typeof raw[k] === 'object') {
         Object.keys(def[k]).forEach(function (f) {
           if (raw[k][f] !== undefined && raw[k][f] !== null) st[k][f] = raw[k][f];
         });
       }
     });
-    ['overrides', 'checkins'].forEach(function (k) {
+    if (raw.ai && typeof raw.ai === 'object') {
+      if (typeof raw.ai.baseUrl === 'string' && raw.ai.baseUrl) st.ai.baseUrl = raw.ai.baseUrl;
+      if (typeof raw.ai.model === 'string' && raw.ai.model) st.ai.model = raw.ai.model;
+      if (typeof raw.ai.includeContext === 'boolean') st.ai.includeContext = raw.ai.includeContext;
+      if (Array.isArray(raw.ai.history)) st.ai.history = raw.ai.history.slice(-20);
+    }
+    if (raw.calorieBank && typeof raw.calorieBank === 'object' && Array.isArray(raw.calorieBank.entries)) {
+      st.calorieBank = { entries: raw.calorieBank.entries.slice(-100) };
+    }
+    ['overrides', 'checkins', 'waterLogs'].forEach(function (k) {
       if (raw[k] && typeof raw[k] === 'object') st[k] = raw[k];
     });
     ['weights', 'sessions', 'customFoods'].forEach(function (k) {
@@ -534,6 +553,74 @@
     return planCache;
   }
 
+  /** 今日实际营养目标（在基础 plan() 之上叠加碳水循环与周热量银行） */
+  function todayNutrition() {
+    var base = plan();
+    if (!base) return null;
+    var today = core.todayISO();
+    var isoWd = core.isoWeekday(new Date());
+    var weekdays = (state.schedule && Array.isArray(state.schedule.weekdays))
+      ? state.schedule.weekdays
+      : (core.DEFAULT_WEEKDAYS[state.profile.days] || []);
+    var hasTodaySession = Array.isArray(state.sessions) && state.sessions.some(function (s) {
+      return s && s.date === today;
+    });
+    var isTrain = weekdays.indexOf(isoWd) !== -1 || !!(state.checkins && state.checkins[today]) || hasTodaySession;
+
+    var cycleCfg = state.carbCycle || { enabled: false, highPct: 12 };
+    var cycle = core.calcCarbCycle(base, {
+      enabled: !!cycleCfg.enabled,
+      highPct: cycleCfg.highPct,
+      weekdays: weekdays,
+      isTrainingToday: isTrain
+    });
+    var cycleBasePlan = {
+      bmr: base.bmr,
+      profile: base.profile,
+      target: cycle.target,
+      protein: cycle.protein,
+      carbs: cycle.carbs,
+      fat: cycle.fat
+    };
+    var bank = core.calcCalorieBank(cycleBasePlan, state.calorieBank, today);
+    var badges = [];
+    if (cycle.enabled && cycle.mode !== 'flat') badges.push(cycle.label);
+    if (bank.todayAdjustKcal !== 0) {
+      badges.push('热量银行 ' + (bank.todayAdjustKcal > 0 ? '+' : '') + bank.todayAdjustKcal + ' kcal');
+    }
+
+    var target = bank.target;
+    var protein = bank.protein;
+    var carbs = bank.carbs;
+    var fat = bank.fat;
+    var pKcal = protein * 4;
+    var cKcal = carbs * 4;
+    var fKcal = fat * 9;
+    var mKcal = pKcal + cKcal + fKcal;
+
+    return {
+      base: base,
+      cycle: cycle,
+      bank: bank,
+      isTrainingToday: isTrain,
+      target: target,
+      protein: protein,
+      carbs: carbs,
+      fat: fat,
+      proteinKcal: pKcal,
+      carbsKcal: cKcal,
+      fatKcal: fKcal,
+      macroKcal: mKcal,
+      proteinPct: core.pct(pKcal, mKcal),
+      carbsPct: core.pct(cKcal, mKcal),
+      fatPct: core.pct(fKcal, mKcal),
+      proteinPerKg: base.proteinPerKg,
+      fatEnergyPct: core.pct(fKcal, target),
+      hasAdjustment: (cycle.enabled && cycle.mode !== 'flat') || bank.todayAdjustKcal !== 0,
+      badges: badges
+    };
+  }
+
   /** 重新计算计划并持久化（生成 / 修改档案 / 调整滑杆时调用） */
   function recalc(options) {
     options = options || {};
@@ -848,6 +935,7 @@
   function renderAll() {
     invalidate();
     VIEWS.forEach(function (v) { renderView(v); });
+    if (FP.ai && typeof FP.ai.render === 'function') FP.ai.render();
   }
 
   /* ------------------------------------------------------------------ *
@@ -966,7 +1054,7 @@
   }
 
   function initModules() {
-    ['training', 'diet', 'weight', 'achievements', 'settings', 'dashboard'].forEach(function (name) {
+    ['training', 'diet', 'weight', 'achievements', 'ai', 'settings', 'dashboard'].forEach(function (name) {
       var mod = FP[name];
       if (mod && typeof mod.init === 'function') {
         try { mod.init(); } catch (err) { console.error('[FitDaily] 模块初始化失败：' + name, err); }
@@ -997,6 +1085,7 @@
   FP.util = util;
   FP.save = save;
   FP.plan = plan;
+  FP.todayNutrition = todayNutrition;
   FP.program = program;
   FP.exerciseByKey = exerciseByKey;
   FP.exerciseList = exerciseList;

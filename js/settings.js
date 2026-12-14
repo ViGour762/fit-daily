@@ -15,7 +15,8 @@
   var STATE_KEYS = [
     'version', 'profile', 'adjust', 'generatedAt', 'program', 'overrides',
     'reduceLevel', 'schedule', 'checkins', 'weights', 'targetWeight', 'sessions',
-    'customFoods', 'settings', 'proteinSource', 'ui'
+    'customFoods', 'waterLogs', 'calorieBank', 'carbCycle', 'achievements', 'ai',
+    'settings', 'proteinSource', 'ui'
   ];
 
   /* ------------------------------------------------------------------ *
@@ -179,7 +180,16 @@
     if ((current.customFoods || []).length) bits.push('自定义食材 ' + current.customFoods.length + ' 种');
     var checkins = current.checkins && typeof current.checkins === 'object' ? Object.keys(current.checkins).length : 0;
     if (checkins) bits.push('打卡 ' + checkins + ' 天');
-    el.textContent = bits.join(' · ') + '。版本 v' + (FP.VERSION || '1.3.1') + '。';
+    el.textContent = bits.join(' · ') + '。版本 v' + (FP.VERSION || '1.4.0') + '。';
+    var aiStatus = $('#aiKeyStatus');
+    if (aiStatus) {
+      var hasKey = false;
+      try { hasKey = !!(root.localStorage && root.localStorage.getItem('fitdaily-ai-key')); } catch (e) { hasKey = false; }
+      var aiModel = (current.ai && current.ai.model) || 'deepseek-chat';
+      aiStatus.textContent = hasKey
+        ? ('已配置本机 API Key（模型：' + aiModel + '，导出备份 JSON 时不会包含密钥）。')
+        : '尚未配置 API Key，点击上方按钮即可配置（仅存本机浏览器）。';
+    }
   }
 
   /** 参考文献：数据缺失时保留 index.html 里的静态列表 */
@@ -552,7 +562,7 @@
     var current = state();
     var payload = {
       app: 'FitDaily 本地版',
-      version: FP.VERSION || '1.3.1',
+      version: FP.VERSION || '1.4.0',
       exportedAt: new Date().toISOString(),
       counts: {
         weights: (current.weights || []).length,
@@ -739,6 +749,9 @@
     on($('#icsExportBtn'), 'click', exportIcs);
 
     on($('#exportDataBtn'), 'click', exportData);
+    on($('#openAiConfigBtn'), 'click', function () {
+      if (FP.ai && typeof FP.ai.open === 'function') FP.ai.open({ showConfig: true });
+    });
     var importBtn = $('#importDataBtn');
     var fileInput = $('#importDataFile');
     if (importBtn && fileInput) {

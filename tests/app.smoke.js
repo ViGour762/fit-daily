@@ -280,7 +280,7 @@ const FP = sandbox.FP;
 
 check('FP 全局已就绪', () => {
   if (!FP) throw new Error('FP 未定义');
-  ['core', 'state', 'util', 'plan', 'program', 'go', 'renderAll', 'save'].forEach((k) => {
+  ['core', 'state', 'util', 'plan', 'todayNutrition', 'program', 'go', 'renderAll', 'save', 'ai'].forEach((k) => {
     if (FP[k] === undefined) throw new Error('缺少 FP.' + k);
   });
 });
@@ -400,19 +400,58 @@ check('修改训练天数时日程 weekdays 同步更新', () => {
   getEl('days')._handlers.change.forEach((fn) => fn());
 });
 
-check('sw.js PRECACHE 包含 achievements.js 且全部文件存在', () => {
+check('sw.js PRECACHE 包含 achievements.js 与 ai.js 且全部文件存在', () => {
   const swCode = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
   const swSandbox = { self: { addEventListener: noop } };
   vm.runInContext(swCode, vm.createContext(swSandbox));
   const list = swSandbox.PRECACHE || [];
-  if (list.indexOf('./js/achievements.js') === -1) {
-    throw new Error('PRECACHE 缺少 ./js/achievements.js');
+  if (list.indexOf('./js/achievements.js') === -1 || list.indexOf('./js/ai.js') === -1) {
+    throw new Error('PRECACHE 缺少 ./js/achievements.js 或 ./js/ai.js');
   }
   list.forEach((item) => {
     if (item === './') return;
     const full = path.join(ROOT, item.replace(/^\.\//, ''));
     if (!fs.existsSync(full)) throw new Error('PRECACHE 引用了不存在的文件：' + item);
   });
+});
+
+check('v1.4 饮水打卡、碳水循环/热量银行、保底训练与 AI Key 隔离备份', () => {
+  const today = FP.core.todayISO();
+  FP.state.waterLogs = {};
+  FP.state.waterLogs[today] = 500;
+  FP.go('home');
+  if (getEl('dashboardRoot').innerHTML.indexOf('今日饮水') === -1) {
+    throw new Error('首页未渲染今日饮水卡片');
+  }
+
+  FP.state.carbCycle = { enabled: true, highPct: 12 };
+  const weekStart = FP.core.isoDate(FP.core.startOfWeek(FP.core.parseISO(today)));
+  FP.state.calorieBank = { entries: [{ id: 't1', date: today, weekStart: weekStart, type: 'save', deltaKcal: -150 }] };
+  const base = FP.plan();
+  const tn = FP.todayNutrition();
+  if (!tn || tn.target === base.target) {
+    throw new Error('todayNutrition 应反映碳水循环或热量银行调整');
+  }
+  FP.state.carbCycle = { enabled: false, highPct: 12 };
+  FP.state.calorieBank = { entries: [] };
+
+  const sessOv = getEl('sessionOverlay');
+  sessOv.hidden = true;
+  FP.training.startExpress(0);
+  if (sessOv.hidden !== false) {
+    throw new Error('startExpress 未打开训练浮层');
+  }
+  getEl('sessionClose')._handlers.click.forEach((fn) => fn());
+  if (sessOv.hidden !== true) {
+    throw new Error('关闭保底训练浮层失败');
+  }
+
+  storage.set('fitdaily-ai-key', 'sk-secret-do-not-export');
+  const stateJson = JSON.stringify(FP.state);
+  if (stateJson.indexOf('sk-secret-do-not-export') !== -1) {
+    throw new Error('API Key 不应写入 FP.state');
+  }
+  storage.delete('fitdaily-ai-key');
 });
 
 check('dev-server safePath 拦截路径穿越、同前缀兄弟目录与畸形编码', () => {

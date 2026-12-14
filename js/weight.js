@@ -120,6 +120,17 @@
     }).kcal;
   }
 
+  function sessionTonnage(session) {
+    var stored = core.toNum(session.tonnage, NaN);
+    if (isFinite(stored) && stored >= 0) return stored;
+    return core.sessionTonnage ? core.sessionTonnage(session.sets) : 0;
+  }
+
+  function volumeMetric() {
+    var st = state();
+    return (st && st.settings && st.settings.volumeMetric === 'tonnage') ? 'tonnage' : 'sets';
+  }
+
   function sessionVolume(session) {
     var setsCount = core.toNum(session.setsCount, NaN);
     if (isFinite(setsCount) && setsCount > 0) return setsCount;
@@ -424,7 +435,10 @@
     }
 
     var list = sessions.slice(-RECENT_SESSIONS);
-    var values = list.map(sessionVolume);
+    var metric = volumeMetric();
+    var values = metric === 'tonnage'
+      ? list.map(function (s) { return displayWeight(sessionTonnage(s)).value; })
+      : list.map(sessionVolume);
     var n = values.length;
 
     var pad = { l: 44, r: 14, t: 30, b: 30 };
@@ -443,13 +457,15 @@
 
     drawYGrid(ctx, pal, pad, plotW, 0, yMax, step, toY, digits);
 
-    var caption = '每次训练完成组数（组）';
+    var caption = metric === 'tonnage'
+      ? ('每次训练总吨位（' + unitText() + '）')
+      : '每次训练完成组数（组）';
     ctx.save();
     ctx.fillStyle = pal.muted;
     ctx.font = '11px ' + FONT_STACK;
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(w < 360 ? '完成组数（组）' : caption, pad.l, 15);
+    ctx.fillText(w < 360 ? (metric === 'tonnage' ? '总吨位（' + unitText() + '）' : '完成组数（组）') : caption, pad.l, 15);
     ctx.restore();
 
     var barWidth = Math.max(4, Math.min(42, barGap * 0.58));
@@ -533,10 +549,12 @@
     var recent = list.slice(-RECENT_SESSIONS).reverse();
     var rows = recent.map(function (item) {
       var origIdx = allSessions.indexOf(item);
+      var ton = sessionTonnage(item);
+      var volLabel = num(sessionVolume(item)) + ' 组' + (ton > 0 ? ' · ' + fmtWeight(ton) : '');
       return '<tr>' +
         '<td>' + esc(item.date) + '</td>' +
-        '<td>' + esc(item.dayTitle || '训练') + '</td>' +
-        '<td>' + esc(num(sessionVolume(item))) + ' 组</td>' +
+        '<td>' + esc(item.dayTitle || '训练') + (item.express ? ' <span class="badge">保底</span>' : '') + '</td>' +
+        '<td>' + esc(volLabel) + '</td>' +
         '<td>' + (core.toNum(item.durationMin, 0) > 0 ? esc(num(item.durationMin) + ' 分钟') : '—') + '</td>' +
         '<td>' + (sessionKcal(item) > 0 ? esc(num(sessionKcal(item)) + ' kcal') : '—') + '</td>' +
         '<td><button type="button" class="btn btn-ghost" data-session-del="' + origIdx + '">删除</button></td>' +
@@ -779,6 +797,20 @@
     var sessionList = $('#sessionList');
     if (sessionList) sessionList.addEventListener('click', onSessionListClick);
 
+    var metricSeg = $('#volumeMetricSeg');
+    if (metricSeg) {
+      metricSeg.addEventListener('click', function (event) {
+        var btn = event.target && event.target.closest ? event.target.closest('.seg-btn') : null;
+        if (!btn || !btn.dataset.metric) return;
+        var next = btn.dataset.metric === 'tonnage' ? 'tonnage' : 'sets';
+        if (!state().settings) state().settings = {};
+        if (state().settings.volumeMetric === next) return;
+        state().settings.volumeMetric = next;
+        FP.save();
+        render();
+      });
+    }
+
     var dateEl = $('#weightDate');
     if (dateEl && !dateEl.value) dateEl.value = core.todayISO();
 
@@ -812,6 +844,16 @@
       targetInput.value = current.targetWeight == null
         ? ''
         : (FP.util && FP.util.unitWeightValue ? FP.util.unitWeightValue(current.targetWeight) : core.round(current.targetWeight, 1));
+    }
+
+    var metric = volumeMetric();
+    var metricSeg = $('#volumeMetricSeg');
+    if (metricSeg) {
+      Array.prototype.forEach.call(metricSeg.querySelectorAll('.seg-btn'), function (btn) {
+        var on = btn.dataset.metric === metric;
+        btn.classList.toggle('active', on);
+        btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+      });
     }
 
     renderList();

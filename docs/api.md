@@ -1,6 +1,6 @@
 # 前端接口契约（FP API）
 
-所有脚本按 `index.html` 中顺序加载：`data.js → nutrition.js → core.js → training.js → diet.js → weight.js → settings.js → dashboard.js → achievements.js → app.js`（均使用 `defer` 按序执行）。
+所有脚本按 `index.html` 中顺序加载：`data.js → nutrition.js → core.js → training.js → diet.js → weight.js → settings.js → dashboard.js → achievements.js → ai.js → app.js`（均使用 `defer` 按序执行）。
 除 `app.js` 外，各文件只允许**定义**对象，不允许在加载时直接操作 DOM；`app.js` 在 `DOMContentLoaded` 后按顺序调用各模块的 `init()` 与 `render()`。
 
 ## 1. 全局对象
@@ -13,12 +13,14 @@
 | `FP.state` | `js/app.js` | 当前应用状态（直接读写内存对象） |
 | `FP.save()` | `js/app.js` | 持久化到 localStorage（内部防抖） |
 | `FP.plan()` | `js/app.js` | 当前营养方案（`calcNutrition` 结果）或 `null` |
+| `FP.todayNutrition()` | `js/app.js` | 叠加自动碳水循环与周热量银行后的今日实际营养目标（或 `null`） |
 | `FP.program()` | `js/app.js` | 当前训练计划（已合并用户编辑），结构见 §4 |
 | `FP.renderAll()` | `js/app.js` | 重绘首页 + 所有视图 |
 | `FP.go(view)` | `js/app.js` | 切换视图（`home/training/diet/weight/achievements/settings`） |
 | `FP.toast(msg, isError)` | `js/app.js` | 底部轻提示，2.6s 自动消失 |
 | `FP.dashboard` | `js/dashboard.js` | 首页仪表盘渲染模块 `{ init, render }` |
 | `FP.achievements` | `js/achievements.js` | 年度成就墙渲染模块 `{ init, render, ANNUAL_GOAL, BADGES }` |
+| `FP.ai` | `js/ai.js` | AI 私人教练问答模块 `{ init, render, open, close }` |
 | `FP.util` | `js/app.js` | 工具函数集合（见 §3） |
 
 ## 2. 状态结构（localStorage 键 `fitdaily-state`，JSON）
@@ -38,10 +40,15 @@
   checkins: {},              // { "2026-11-02": "推 A" }
   weights: [ { date:'2026-11-02', kg:70, bodyFat:null } ],
   targetWeight: null,
-  sessions: [ { date, dayTitle, at, sets:[{name,sets,reps}], volume } ],
+  sessions: [ { date, dayTitle, at, sets:[{name,sets,reps,records}], volume, tonnage, express } ],
   customFoods: [ { name, protein, carbs, fat, kcal } ],
+  waterLogs: {},             // { "2026-12-14": 1500 }
+  calorieBank: { entries: [] },
+  carbCycle: { enabled:false, highPct:12 },
+  achievements: { customGoal:null },
+  ai: { baseUrl, model, includeContext:true, history:[] },
   settings: { theme:'light', font:16, weightUnit:'kg', heightUnit:'cm',
-              waterInterval:60, waterOn:false },
+              waterInterval:60, waterOn:false, volumeMetric:'sets' },
   proteinSource: 0,          // 饮食页当前选中蛋白质来源索引
   ui: { view:'home', month:null }
 }
@@ -109,10 +116,11 @@ FP.util.askNotify() -> Promise<Permission>
 | 模块 | 文件 | 渲染容器 | 负责内容 |
 | --- | --- | --- | --- |
 | `FP.dashboard` | `js/dashboard.js` | `#dashboardRoot` | 首页仪表盘：问候、KPI 环、今日训练、体重 spark、本周打卡、快捷入口、无计划引导 |
-| `FP.training` | `js/training.js` | `#trainingContent`、`#calendarContent` | 训练计划卡、肌群覆盖、一键降容、训练日折叠、编辑浮层（`#editOverlay`）、沉浸式训练（`#sessionOverlay`）、组间计时器（`#timerOverlay`）、训练日历、日程与提醒、导出 .ics |
-| `FP.diet` | `js/diet.js` | `#dietContent`、`#foodsContent` | 每日饮食安排（餐次卡 + 蛋白质来源切换）、一周购物清单（复制）、食物营养表、食材计算器、自定义食材 |
-| `FP.weight` | `js/weight.js` | `#weightChart`、`#weightList`、`#weightTip`、`#volumeChart`、`#sessionList`，并绑定 `#weightForm`、`#saveTargetBtn` | 体重记录、目标线、体重曲线、训练容量曲线、记录列表 |
-| `FP.achievements` | `js/achievements.js` | `#achievementProgressText`、`#achievementGrid` | 年度训练成就进度与 9 枚徽章解锁墙（按当年训练次数统计） |
+| `FP.training` | `js/training.js` | `#trainingContent`、`#calendarContent` | 训练计划卡、肌群覆盖、肌群恢复热力图、一键降容、20分钟保底、沉浸式训练（负重/热身/器械平替）、组间计时器、训练日历 |
+| `FP.diet` | `js/diet.js` | `#dietContent`、`#foodsContent` | 每日饮食安排（碳水循环 + 周热量银行 + 蛋白质来源切换）、一周购物清单、食物营养表、计算器、自定义食材 |
+| `FP.weight` | `js/weight.js` | `#weightChart`、`#weightList`、`#weightTip`、`#volumeChart`、`#sessionList`，并绑定 `#weightForm`、`#saveTargetBtn` | 体重记录、目标线、体重曲线、训练容量/总吨位曲线、记录列表 |
+| `FP.achievements` | `js/achievements.js` | `#achievementProgressText`、`#achievementControls`、`#achievementGrid`、`#achievementMilestones` | 动态/自定义年度目标、9 枚年度进度徽章与 6 项多维度里程碑 |
+| `FP.ai` | `js/ai.js` | `#aiOverlay` | BYOK AI 私人教练（自动注入计划摘要、SSE 流式回复，Key 独立存于 `fitdaily-ai-key`） |
 | `FP.settings` | `js/settings.js` | 设置页控件、`#refsList`、状态文案 | 主题、字号、单位、饮水提醒、PDF/CSV/ICS 导出、JSON 备份导入导出、清空数据 |
 
 ## 6. 样式与类名约定（CSS 由 `css/shell.css` 与 `css/views.css` 统一提供）

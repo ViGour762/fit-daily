@@ -271,6 +271,147 @@ test('越界输入被夹紧、非法枚举回退默认', () => {
   assert.strictEqual(p.bodyFat, null);
 });
 
+console.log('\n[core] v1.4 新增算法单元测试');
+
+test('训练总吨位与最近历史记录回填 (#1)', () => {
+  const sessions = [
+    {
+      date: '2026-12-10',
+      sets: [
+        { key: 'bench', name: '杠铃卧推', sets: 2, records: [{ weightKg: 60, reps: 10 }, { weightKg: 65, reps: 8 }] },
+        { key: 'curl', name: '弯举', sets: 2, records: [{ weightKg: 12.5, reps: 12 }] }
+      ]
+    }
+  ];
+  assert.strictEqual(core.sessionTonnage(sessions[0].sets), 60 * 10 + 65 * 8 + 12.5 * 12);
+  const last = core.lastExerciseLog(sessions, 'bench', '杠铃卧推');
+  assert.deepStrictEqual(last, { weightKg: 65, reps: 8 });
+  assert.strictEqual(core.lastExerciseLog(sessions, 'squat', '杠铃深蹲'), null);
+});
+
+test('大重量复合动作热身组配重建议 (#4)', () => {
+  assert.strictEqual(core.isWarmupCompound({ key: 'squat' }), true);
+  assert.strictEqual(core.isWarmupCompound({ key: 'curl' }), false);
+  const res = core.calcWarmupSets(100, 'kg');
+  assert.strictEqual(res.sets.length, 3);
+  assert.strictEqual(res.sets[0].weightKg, 50);
+  assert.strictEqual(res.sets[1].weightKg, 70);
+  assert.strictEqual(res.sets[2].weightKg, 85);
+  const light = core.calcWarmupSets(0, 'kg');
+  assert.strictEqual(light.sets.length, 0);
+  assert.ok(light.emptyTip.length > 0);
+});
+
+test('器械被占现场平替推荐不同器械的同肌群动作 (#19)', () => {
+  const data = require(path.join(__dirname, '..', 'js', 'data.js'));
+  const all = Object.keys(data.exercises).map((k) => data.exercises[k]);
+  const bench = data.exercises.bench;
+  const swaps = core.suggestSwaps(bench, all, 'gym', ['fly']);
+  assert.ok(swaps.length >= 2 && swaps.length <= 3);
+  swaps.forEach((s) => {
+    assert.strictEqual(s.group, 'chest');
+    assert.notStrictEqual(s.key, 'bench');
+    assert.notStrictEqual(s.key, 'fly');
+    assert.notStrictEqual(s.equipType, 'barbell');
+  });
+});
+
+test('20 分钟保底应急模式压缩为 ≤3 动作且每项 ≤2 组 (#20)', () => {
+  const day = {
+    index: 0,
+    title: '全身 A',
+    muscles: '全身',
+    exercises: [
+      { key: 'squat', name: '深蹲', group: 'quads', sets: 4, rest: 120 },
+      { key: 'bench', name: '卧推', group: 'chest', sets: 4, rest: 120 },
+      { key: 'row', name: '划船', group: 'back', sets: 4, rest: 90 },
+      { key: 'curl', name: '弯举', group: 'biceps', sets: 3, rest: 60 },
+      { key: 'plank', name: '平板', group: 'core', sets: 3, rest: 60 }
+    ]
+  };
+  const exp = core.buildExpressDay(day);
+  assert.strictEqual(exp.express, true);
+  assert.strictEqual(exp.exercises.length, 3);
+  exp.exercises.forEach((ex) => {
+    assert.ok(ex.sets <= 2);
+    assert.ok(ex.rest <= 60);
+  });
+});
+
+test('自动碳水循环保持周总热量守恒且蛋白质不变 (#22)', () => {
+  const base = core.calcNutrition(profile, 15);
+  const high = core.calcCarbCycle(base, { enabled: true, highPct: 12, weekdays: [1, 3, 5], isTrainingToday: true });
+  const low = core.calcCarbCycle(base, { enabled: true, highPct: 12, weekdays: [1, 3, 5], isTrainingToday: false });
+  assert.ok(high.target > base.target);
+  assert.ok(low.target < base.target);
+  assert.strictEqual(high.protein, base.protein);
+  assert.strictEqual(low.protein, base.protein);
+  const weeklyDelta = high.deltaKcal * 3 + low.deltaKcal * 4;
+  assert.ok(Math.abs(weeklyDelta) <= 20, '周热量偏差过大：' + weeklyDelta);
+});
+
+test('周热量银行：超标摊销、预存、锁死蛋白质与 BMR 底线 (#21)', () => {
+  const base = core.calcNutrition(profile, 15);
+  const bank = core.calcCalorieBank(base, {
+    entries: [
+      { id: '1', date: '2026-12-14', weekStart: '2026-12-14', type: 'overeat', deltaKcal: 600 },
+      { id: '2', date: '2026-12-15', weekStart: '2026-12-14', type: 'save', deltaKcal: -100 }
+    ]
+  }, '2026-12-15');
+  assert.strictEqual(bank.protein, base.protein);
+  assert.strictEqual(bank.savedCreditKcal, 100);
+  assert.strictEqual(bank.todayAdjustKcal, -200);
+  assert.strictEqual(bank.clampedByFloor, false);
+  const extreme = core.calcCalorieBank(base, {
+    entries: [{ id: '3', date: '2026-12-14', weekStart: '2026-12-14', type: 'overeat', deltaKcal: 5000 }]
+  }, '2026-12-19');
+  assert.ok(extreme.target >= base.bmr, '不可低于 BMR 安全底线');
+  assert.strictEqual(extreme.clampedByFloor, true);
+});
+
+test('肌群恢复热力图随时间从疲劳转为满血 (#23)', () => {
+  const now = Date.UTC(2026, 11, 14, 18, 0, 0);
+  const twoHoursAgo = new Date(now - 2 * 3600000).toISOString();
+  const eightyHoursAgo = new Date(now - 80 * 3600000).toISOString();
+  const rec1 = core.calcMuscleRecovery([{ at: twoHoursAgo, sets: [{ key: 'bench', group: 'chest', sets: 5 }] }], now);
+  assert.strictEqual(rec1.groups.chest.status, 'fatigued');
+  assert.ok(rec1.groups.chest.recoveryPct < 45);
+  const rec2 = core.calcMuscleRecovery([{ at: eightyHoursAgo, sets: [{ key: 'bench', group: 'chest', sets: 4 }] }], now);
+  assert.strictEqual(rec2.groups.chest.status, 'ready');
+  assert.strictEqual(rec2.groups.chest.recoveryPct, 100);
+});
+
+test('多维度成就评估支持动态目标与里程碑 (#11)', () => {
+  const base = core.calcNutrition(profile, 15);
+  const st = {
+    profile: { days: 4, goal: 'cut' },
+    sessions: [{ date: '2026-12-14', tonnage: 3500 }],
+    checkins: { '2026-12-14': 'A', '2026-12-13': 'B', '2026-12-12': 'C', '2026-12-11': 'D', '2026-12-10': 'E', '2026-12-09': 'F', '2026-12-08': 'G' },
+    waterLogs: { '2026-12-12': 2500, '2026-12-13': 2500, '2026-12-14': 2500 },
+    weights: [{ date: '2026-12-14', kg: 68 }],
+    targetWeight: 69
+  };
+  const res = core.evalAchievements(st, base, 2026);
+  assert.strictEqual(res.annualGoal, 208);
+  const map = {};
+  res.milestones.forEach((m) => { map[m.key] = m; });
+  assert.strictEqual(map.streak7.unlocked, true);
+  assert.strictEqual(map.tonnage3k.unlocked, true);
+  assert.strictEqual(map.water3d.unlocked, true);
+  assert.strictEqual(map.weightGoal.unlocked, true);
+});
+
+test('AI 上下文脱敏摘要与安全 Markdown 防 XSS (#16)', () => {
+  const base = core.calcNutrition(profile, 15);
+  const ctx = core.buildAiContext({ profile: profile, sessions: [], weights: [] }, base, [], { includeContext: true });
+  assert.ok(ctx.indexOf('1956 kcal') !== -1);
+  assert.ok(ctx.indexOf('不能替代医生') !== -1);
+  const html = core.renderSafeMarkdown('**重点**：保持核心\n- 第一点\n<script>alert(1)</script>');
+  assert.strictEqual(html.indexOf('<script>'), -1, '不可输出未转义 script 标签');
+  assert.ok(html.indexOf('<strong>重点</strong>') !== -1);
+  assert.ok(html.indexOf('<li>第一点</li>') !== -1);
+});
+
 console.log('\n----------------------------------------');
 console.log('通过 ' + passed + ' 项，失败 ' + failed + ' 项');
 if (failed > 0) process.exitCode = 1;
