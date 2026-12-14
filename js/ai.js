@@ -308,12 +308,20 @@
       if (isUser) {
         body = '<p>' + esc(msg.content) + '</p>';
       } else {
+        var isStreamingThis = S.streaming && idx === hist.length - 1;
         var raw = msg.content || '思考中…';
-        var parsed = (typeof c.parseAiActions === 'function' && !(S.streaming && idx === hist.length - 1))
+        var parsed = (typeof c.parseAiActions === 'function')
           ? c.parseAiActions(raw)
-          : { cleanText: raw, actions: [] };
-        body = renderMarkdown(parsed.cleanText || (parsed.actions.length ? '已为你生成以下可执行调整：' : raw));
-        cardsHtml = renderActionCardsHtml(parsed.actions, idx);
+          : { cleanText: raw, actions: [], hasPendingAction: false };
+        var fallbackText = parsed.actions.length
+          ? '已为你生成以下可执行调整：'
+          : (parsed.hasPendingAction ? '思考中…' : raw);
+        body = renderMarkdown(parsed.cleanText || fallbackText);
+        if (isStreamingThis && parsed.hasPendingAction) {
+          cardsHtml = '<div class="ai-action-loading">⚡ 正在生成可执行操作卡片…</div>';
+        } else {
+          cardsHtml = renderActionCardsHtml(parsed.actions, idx);
+        }
       }
       return '<div class="ai-msg ' + (isUser ? 'ai-msg-user' : 'ai-msg-assistant') + '">' +
         '<div class="ai-msg-role">' + (isUser ? '我' : 'AI 教练') + '</div>' +
@@ -375,6 +383,7 @@
       S.abortCtrl = null;
     }
     setStreaming(false);
+    renderMessages();
   }
 
   function saveConfigFromUi() {
@@ -523,6 +532,7 @@
     }).then(function () {
       S.abortCtrl = null;
       setStreaming(false);
+      renderMessages();
       if (FP.save) FP.save();
     });
   }

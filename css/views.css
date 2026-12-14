@@ -2747,7 +2747,7 @@ html[data-theme="dark"] .recovery-chip.mg-fatigued { color: #fca5a5; }
 }
 
 .ai-msg {
-  max-width: 90%;
+  max-width: 94%;
   padding: 0.6rem 0.85rem;
   border-radius: var(--vw-r-sm);
   font-size: 0.84rem;
@@ -2783,9 +2783,107 @@ html[data-theme="dark"] .recovery-chip.mg-fatigued { color: #fca5a5; }
   margin-bottom: 0;
 }
 
-.ai-msg-body ul {
-  margin: 0.25rem 0 0.4rem;
-  padding-left: 1.1rem;
+.ai-msg-body h4 {
+  margin: 0.55rem 0 0.3rem;
+  font-size: 0.88rem;
+  font-weight: 700;
+  color: var(--vw-text);
+}
+
+.ai-msg-body h4:first-child {
+  margin-top: 0;
+}
+
+.ai-msg-body ul,
+.ai-msg-body ol {
+  margin: 0.25rem 0 0.45rem;
+  padding-left: 1.2rem;
+}
+
+.ai-msg-body code {
+  padding: 0.08rem 0.32rem;
+  border-radius: 0.28rem;
+  background: var(--vw-glass-inset);
+  border: 1px solid var(--vw-line);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.78rem;
+}
+
+.ai-table-wrap {
+  margin: 0.45rem 0;
+  overflow-x: auto;
+  border: 1px solid var(--vw-line);
+  border-radius: 0.45rem;
+  background: var(--vw-glass-inset);
+}
+
+.ai-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+
+.ai-table th,
+.ai-table td {
+  padding: 0.38rem 0.55rem;
+  border-bottom: 1px solid var(--vw-hair);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.ai-table th {
+  font-weight: 700;
+  color: var(--vw-text);
+  background: var(--vw-grad-soft);
+}
+
+.ai-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.ai-pre {
+  margin: 0.45rem 0;
+  padding: 0.55rem 0.7rem;
+  overflow-x: auto;
+  border: 1px solid var(--vw-line);
+  border-radius: 0.45rem;
+  background: var(--vw-glass-inset);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.76rem;
+  line-height: 1.45;
+}
+
+.ai-pre code {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.ai-quote {
+  margin: 0.4rem 0;
+  padding: 0.35rem 0.7rem;
+  border-left: 3px solid var(--vw-accent);
+  background: var(--vw-glass-inset);
+  border-radius: 0 0.35rem 0.35rem 0;
+  color: var(--vw-text-2);
+  font-size: 0.8rem;
+}
+
+.ai-hr {
+  border: 0;
+  border-top: 1px solid var(--vw-line);
+  margin: 0.55rem 0;
+}
+
+.ai-action-loading {
+  margin-top: 0.5rem;
+  padding: 0.48rem 0.7rem;
+  border: 1px dashed rgba(99, 102, 241, 0.35);
+  border-radius: var(--vw-r-sm);
+  background: var(--vw-grad-soft);
+  font-size: 0.76rem;
+  color: var(--vw-accent-ink);
 }
 
 .ai-quick {

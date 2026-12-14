@@ -519,6 +519,46 @@ test('AI 结构化行动卡片解析支持白名单与防畸形拦截 (v1.5 #8)'
   assert.strictEqual(res.actions[1].type, 'log_weight');
 });
 
+test('Markdown 渲染支持表格、引用、有序/无序列表、代码块与斜体/删除线并防 XSS', () => {
+  const md = [
+    '| 食物 | 热量 |',
+    '|---|---|',
+    '| 鸡胸肉 | **133** kcal |',
+    '',
+    '> 参考建议 *轻度* ~~超标~~',
+    '1. 第一步 `rice`',
+    '- 项目 A',
+    '```js',
+    'const x = "<script>";',
+    '```',
+    '<img src=x onerror=alert(1)>'
+  ].join('\n');
+  const html = core.renderSafeMarkdown(md);
+  assert.ok(html.indexOf('<table class="ai-table">') !== -1, '应渲染表格');
+  assert.ok(html.indexOf('<th>食物</th>') !== -1 && html.indexOf('<td><strong>133</strong> kcal</td>') !== -1);
+  assert.ok(html.indexOf('<blockquote class="ai-quote">') !== -1);
+  assert.ok(html.indexOf('<em>轻度</em>') !== -1 && html.indexOf('<del>超标</del>') !== -1);
+  assert.ok(html.indexOf('<ol><li>第一步 <code>rice</code></li></ol>') !== -1);
+  assert.ok(html.indexOf('<ul><li>项目 A</li></ul>') !== -1);
+  assert.ok(html.indexOf('<pre class="ai-pre"><code>') !== -1);
+  assert.strictEqual(html.indexOf('<img'), -1, '不可输出未转义 img 标签');
+  assert.strictEqual(html.indexOf('<script>'), -1, '不可输出未转义 script 标签');
+});
+
+test('AI 流式输出中剥离未闭合 fitdaily-action 代码块并识别 json 包裹的白名单卡片', () => {
+  const streamingMd = '建议记入晚餐：\n```fitdaily-action\n{"type":"add_calorie_bank","kcal":600';
+  const sRes = core.parseAiActions(streamingMd);
+  assert.strictEqual(sRes.cleanText, '建议记入晚餐：');
+  assert.strictEqual(sRes.hasPendingAction, true);
+  assert.strictEqual(sRes.actions.length, 0);
+
+  const jsonWrapped = '已生成：\n```json\n{"type":"add_calorie_bank","entryType":"overeat","kcal":600,"note":"沙拉"}\n```';
+  const jRes = core.parseAiActions(jsonWrapped);
+  assert.strictEqual(jRes.cleanText, '已生成：');
+  assert.strictEqual(jRes.actions.length, 1);
+  assert.strictEqual(jRes.actions[0].kcal, 600);
+});
+
 console.log('\n----------------------------------------');
 console.log('通过 ' + passed + ' 项，失败 ' + failed + ' 项');
 if (failed > 0) process.exitCode = 1;

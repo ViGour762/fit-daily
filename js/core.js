@@ -2149,55 +2149,190 @@
   function parseAiActions(mdText) {
     var text = String(mdText == null ? '' : mdText);
     var actions = [];
-    var cleanText = text.replace(/```fitdaily-action\s*([\s\S]*?)```/gi, function (_, body) {
+    var hasPendingAction = false;
+
+    function collectFromJson(jsonStr) {
       try {
-        var parsed = JSON.parse(String(body || '').trim());
+        var parsed = JSON.parse(String(jsonStr || '').trim());
         var list = Array.isArray(parsed) ? parsed : [parsed];
+        var found = [];
         list.forEach(function (item) {
           var act = sanitizeAiAction(item);
-          if (act) actions.push(act);
+          if (act) found.push(act);
         });
+        if (found.length) {
+          found.forEach(function (act) { actions.push(act); });
+          return true;
+        }
       } catch (e) { /* 忽略格式错误的 JSON 块 */ }
-      return '';
-    }).replace(/\n{3,}/g, '\n\n').trim();
+      return false;
+    }
 
-    return { cleanText: cleanText, actions: actions };
+    var cleanText = text.replace(/^[ \t]*```fitdaily-action[ \t]*\r?\n?([\s\S]*?)```[ \t]*$/gim, function (_, body) {
+      collectFromJson(body);
+      return '';
+    });
+    // 若模型误用 ```json 围栏包裹 FitDaily 白名单行动 JSON，一并提取为行动卡片（普通 JSON 代码块保持原样）
+    cleanText = cleanText.replace(/^[ \t]*```json[ \t]*\r?\n?([\s\S]*?)```[ \t]*$/gim, function (full, body) {
+      return collectFromJson(body) ? '' : full;
+    });
+    // 流式输出中或被截断时剥离未闭合的 fitdaily-action 代码块，避免原始代码漏进聊天气泡
+    cleanText = cleanText.replace(/^[ \t]*```fitdaily(?:-action)?[\s\S]*$/im, function () {
+      hasPendingAction = true;
+      return '';
+    });
+    cleanText = cleanText.replace(/\n{3,}/g, '\n\n').trim();
+
+    return { cleanText: cleanText, actions: actions, hasPendingAction: hasPendingAction };
   }
 
-  /** 安全轻量 Markdown 转 HTML（先整体 HTML 转义，杜绝 XSS） */
+  /** 安全轻量 Markdown 转 HTML（先整体 HTML 转义，杜绝 XSS；支持表格、代码块、引用、分隔线与列表） */
   function renderSafeMarkdown(md) {
     var safe = escapeHtml(String(md == null ? '' : md)).replace(/\r\n?/g, '\n');
     if (!safe) return '';
+
+    var codeBlocks = [];
+    safe = safe.replace(/^[ \t]*```([a-z0-9_-]*)[ \t]*\n([\s\S]*?)^[ \t]*```[ \t]*$/gim, function (_, lang, code) {
+      var idx = codeBlocks.length;
+      var trimmedCode = String(code || '').replace(/\n$/, '');
+      codeBlocks.push('<pre class="ai-pre"><code>' + trimmedCode + '</code></pre>');
+      return '\n\x00FPCODE_' + idx + '\x00\n';
+    });
+
     function formatInline(line) {
-      return line
-        .replace(/`([^`\n]+)`/g, '<code>$1</code>')
-        .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+      var inlineCodes = [];
+      var s = String(line || '').replace(/`([^`\n]+)`/g, function (_, code) {
+        var idx = inlineCodes.length;
+        inlineCodes.push('<code>' + code + '</code>');
+        return '\x01FPIC_' + idx + '\x01';
+      });
+      s = s
+        .replace(/\*\*\*([^*\n]+)\*\*\*/g, '<strong><em>$1</em></strong>')
+        .replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
+        .replace(/\*([^*\n]+)\*/g, '<em>$1</em>')
+        .replace(/~~([^~\n]+)~~/g, '<del>$1</del>');
+      return s.replace(/\x01FPIC_(\d+)\x01/g, function (_, n) {
+        return inlineCodes[Number(n)] || '';
+      });
     }
+
+    function isPipeRow(line) {
+      return !!line && (line.match(/\|/g) || []).length >= 2;
+    }
+
+    function isTableDelim(line) {
+      return /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)+\|?$/.test(line);
+    }
+
+    function splitTableCells(line) {
+      var raw = line.replace(/^\|/, '').replace(/\|$/, '');
+      return raw.split('|').map(function (c) { return c.trim(); });
+    }
+
     var lines = safe.split('\n');
     var out = [];
-    var inList = false;
-    lines.forEach(function (raw) {
-      var line = raw.trim();
+    var listTag = '';
+
+    function closeList() {
+      if (listTag) {
+        out.push('</' + listTag + '>');
+        listTag = '';
+      }
+    }
+
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i].trim();
       if (!line) {
-        if (inList) { out.push('</ul>'); inList = false; }
-        return;
+        closeList();
+        continue;
       }
-      var hMatch = /^#{1,4}\s+(.+)$/.exec(line);
+
+      var cbMatch = /^\x00FPCODE_(\d+)\x00$/.exec(line);
+      if (cbMatch) {
+        closeList();
+        out.push(codeBlocks[Number(cbMatch[1])] || '');
+        continue;
+      }
+
+      // GFM 表格（表头行 + 分隔行 + 数据行）
+      if (isPipeRow(line)) {
+        var delimIdx = -1;
+        if (i + 1 < lines.length && isTableDelim(lines[i + 1].trim())) {
+          delimIdx = i + 1;
+        } else if (i + 2 < lines.length && !lines[i + 1].trim() && isTableDelim(lines[i + 2].trim())) {
+          delimIdx = i + 2;
+        }
+        if (delimIdx !== -1) {
+          closeList();
+          var headers = splitTableCells(line);
+          var bodyRows = [];
+          var r = delimIdx + 1;
+          while (r < lines.length) {
+            var rLine = lines[r].trim();
+            if (!rLine || !isPipeRow(rLine)) break;
+            bodyRows.push(splitTableCells(rLine));
+            r++;
+          }
+          var thead = '<thead><tr>' + headers.map(function (h) {
+            return '<th>' + formatInline(h) + '</th>';
+          }).join('') + '</tr></thead>';
+          var tbody = bodyRows.length
+            ? ('<tbody>' + bodyRows.map(function (cells) {
+                var tds = headers.map(function (_, ci) {
+                  return '<td>' + formatInline(cells[ci] || '') + '</td>';
+                }).join('');
+                return '<tr>' + tds + '</tr>';
+              }).join('') + '</tbody>')
+            : '';
+          out.push('<div class="ai-table-wrap"><table class="ai-table">' + thead + tbody + '</table></div>');
+          i = r - 1;
+          continue;
+        }
+      }
+
+      if (/^(?:---+|___+|\*\*\*+)$/.test(line)) {
+        closeList();
+        out.push('<hr class="ai-hr" />');
+        continue;
+      }
+
+      var hMatch = /^#{1,6}\s+(.+)$/.exec(line);
       if (hMatch) {
-        if (inList) { out.push('</ul>'); inList = false; }
+        closeList();
         out.push('<h4>' + formatInline(hMatch[1]) + '</h4>');
-        return;
+        continue;
       }
-      var liMatch = /^(?:[-*]|\d+\.)\s+(.+)$/.exec(line);
-      if (liMatch) {
-        if (!inList) { out.push('<ul>'); inList = true; }
-        out.push('<li>' + formatInline(liMatch[1]) + '</li>');
-        return;
+
+      if (/^&gt;(?:\s|$)/.test(line)) {
+        closeList();
+        var qLines = [];
+        while (i < lines.length && /^&gt;(?:\s|$)/.test(lines[i].trim())) {
+          qLines.push(formatInline(lines[i].trim().replace(/^&gt;\s?/, '')));
+          i++;
+        }
+        i--;
+        out.push('<blockquote class="ai-quote">' + qLines.join('<br>') + '</blockquote>');
+        continue;
       }
-      if (inList) { out.push('</ul>'); inList = false; }
+
+      var ulMatch = /^(?:[-*•])\s+(.+)$/.exec(line);
+      if (ulMatch) {
+        if (listTag !== 'ul') { closeList(); out.push('<ul>'); listTag = 'ul'; }
+        out.push('<li>' + formatInline(ulMatch[1]) + '</li>');
+        continue;
+      }
+
+      var olMatch = /^\d+\.\s+(.+)$/.exec(line);
+      if (olMatch) {
+        if (listTag !== 'ol') { closeList(); out.push('<ol>'); listTag = 'ol'; }
+        out.push('<li>' + formatInline(olMatch[1]) + '</li>');
+        continue;
+      }
+
+      closeList();
       out.push('<p>' + formatInline(line) + '</p>');
-    });
-    if (inList) out.push('</ul>');
+    }
+    closeList();
     return out.join('');
   }
 
