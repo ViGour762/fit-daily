@@ -15,7 +15,7 @@
   var STATE_KEYS = [
     'version', 'profile', 'adjust', 'generatedAt', 'program', 'overrides',
     'reduceLevel', 'schedule', 'checkins', 'weights', 'targetWeight', 'sessions',
-    'customFoods', 'waterLogs', 'calorieBank', 'carbCycle', 'achievements',
+    'customFoods', 'waterLogs', 'mealLogs', 'calorieBank', 'carbCycle', 'achievements',
     'injuries', 'injuryBackup', 'deload', 'adaptiveTdee', 'ai',
     'settings', 'proteinSource', 'ui'
   ];

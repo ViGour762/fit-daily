@@ -482,8 +482,9 @@ check('v1.5 减载周降组数、自适应 TDEE 覆盖、伤病护盾与 AI 行�
   FP.state.injuries = [];
 
   FP.go('diet');
-  if (getEl('dietContent').innerHTML.indexOf('残余营养素凑单器') === -1) {
-    throw new Error('饮食页未渲染残余营养素凑单器');
+  const dietHtml = getEl('dietContent').innerHTML;
+  if (dietHtml.indexOf('残余营养素凑单器') === -1 || dietHtml.indexOf('今日已吃记录') === -1) {
+    throw new Error('饮食页未渲染今日已吃记录或残余营养素凑单器');
   }
 
   FP.go('weight');

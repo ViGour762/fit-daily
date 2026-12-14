@@ -204,6 +204,7 @@
     var st = state();
     var snapshot = {
       overrides: JSON.parse(JSON.stringify(st.overrides || {})),
+      mealLogs: JSON.parse(JSON.stringify(st.mealLogs || {})),
       calorieBank: JSON.parse(JSON.stringify(st.calorieBank || { entries: [] })),
       carbCycle: JSON.parse(JSON.stringify(st.carbCycle || { enabled: false, highPct: 12 })),
       deload: JSON.parse(JSON.stringify(st.deload || { active: false, until: null, mode: 'volume' })),
@@ -211,7 +212,27 @@
       weights: JSON.parse(JSON.stringify(st.weights || []))
     };
 
-    if (act.type === 'swap_exercise') {
+    var extraToast = '';
+    if (act.type === 'log_meal') {
+      if (!st.mealLogs || typeof st.mealLogs !== 'object') st.mealLogs = {};
+      if (!Array.isArray(st.mealLogs[act.date])) st.mealLogs[act.date] = [];
+      st.mealLogs[act.date].push({
+        id: 'ml-' + Date.now(),
+        name: act.name,
+        kcal: act.kcal,
+        protein: act.protein,
+        carbs: act.carbs,
+        fat: act.fat,
+        at: new Date().toISOString()
+      });
+      if (typeof c.calcMealLogSummary === 'function') {
+        var todayNut = typeof FP.todayNutrition === 'function' ? FP.todayNutrition() : (typeof FP.plan === 'function' ? FP.plan() : null);
+        var mSum = c.calcMealLogSummary(st.mealLogs, todayNut, act.date);
+        if (mSum.overeatKcal > 0) {
+          extraToast = '（今日已超标 +' + mSum.overeatKcal + ' kcal，可在饮食页转入热量银行摊销）';
+        }
+      }
+    } else if (act.type === 'swap_exercise') {
       if (!st.overrides || typeof st.overrides !== 'object') st.overrides = {};
       st.overrides[act.slot] = {
         key: act.slot + '-ai',
@@ -266,7 +287,7 @@
     if (FP.save) FP.save(true);
     if (FP.renderAll) FP.renderAll();
     else renderMessages();
-    if (FP.toast) FP.toast('已应用：' + act.summary);
+    if (FP.toast) FP.toast('已应用：' + act.summary + (extraToast || ''));
   }
 
   function undoLastAiAction(key) {
@@ -274,6 +295,7 @@
     var st = state();
     var snap = S.lastUndo.snapshot;
     st.overrides = snap.overrides;
+    st.mealLogs = snap.mealLogs;
     st.calorieBank = snap.calorieBank;
     st.carbCycle = snap.carbCycle;
     st.deload = snap.deload;
@@ -624,7 +646,7 @@
         if (vis) {
           var mode = vis.getAttribute('data-ai-vision');
           if (mode === 'meal') {
-            sendPrompt('请识别图中的食物并估算总热量和三大营养素，并在回答末尾附带一个 add_calorie_bank 卡片帮我记入热量银行。');
+            sendPrompt('请识别图中的食物，估算份量、总热量与三大营养素（蛋白/碳水/脂肪），并在回答末尾附带一个 log_meal 卡片记入「今日已吃记录」（注意：正常三餐使用 type="log_meal"，不要用 add_calorie_bank）。');
           } else {
             sendPrompt('请识别图中的体测单数据（体重 kg 与体脂率 %），并在回答末尾附带一个 log_weight 卡片帮我录入体重记录。');
           }

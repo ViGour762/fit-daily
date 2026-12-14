@@ -49,7 +49,7 @@
 | **容量与恢复** | 本周肌群覆盖统计 + 新手推荐提示；**🛡 伤病避雷护盾**（肩/腰/膝/腕/肘高风险动作标记与一键安全替换/还原）；**🌿 周期化减载周**（连续疲劳预警 + 一键 7 天减组数/降重恢复）；**9 大肌群实时恢复度热力图**；「一键降低训练容量」开关 |
 | **训练日历** | 月历排布训练日、今天高亮、点击打卡、连续打卡天数；日程提醒（周几/时间/提前 15·30·60 分钟）+ 导出 `.ics` |
 | **成就系统** | 动态年度目标（默认 `每周训练天数 × 52`，支持自定义 12–365 次或恢复自动）+ 9 枚年度徽章（火焰 → 奖牌 → 奖杯）+ **6 项多维度里程碑**（七日连胜、坚持月度、本周全勤、钢铁吨位、补水达人、体重达标）；桌面侧栏与手机底部导航均有入口 |
-| **饮食方案** | 每日三餐 + 加餐（按饮食偏好 × 目标生成）、**自动碳水循环**（训练日上调碳水 / 休息日按比例下调，周总热量守恒）、**周热量银行**（聚餐预存 / 爆碳后当周剩余天数自动摊销，锁死蛋白质与安全底线）、**🧩 残余营养素凑单器**、蛋白质来源切换、饮食建议、一周购物清单（复制） |
+| **饮食方案** | 每日三餐 + 加餐（按饮食偏好 × 目标生成）、**🍽 今日已吃记录**（记录三餐热量/宏量、自动算剩余缺口并一键填入凑单器，仅真正超出全天目标时提示转入摊销）、**自动碳水循环**（训练日上调碳水 / 休息日按比例下调，周总热量守恒）、**周热量银行**（聚餐预存 / 爆碳后当周剩余天数自动摊销，锁死蛋白质与安全底线）、**🧩 残余营养素凑单器**、蛋白质来源切换、饮食建议、一周购物清单（复制） |
 | **AI 私人教练** | 纯前端 BYOK 抽屉（内置 DeepSeek / 硅基流动 / OpenRouter 预设及任意 OpenAI 兼容接口）、SSE 流式输出与停止生成、**结构化行动卡片一键应用与撤销**、**多模态拍照识餐 / 识体测单**（支持视觉模型）、按当前页面推荐快捷提问、可选附带脱敏计划摘要、API Key 独立存储 |
 | **食物库** | 22 种常见食物营养表；食材计算器；自定义食材（每 100g 营养，自动算热量） |
 | **体重追踪** | 记录体重/体脂（同日覆盖）、**7 日体重移动均线**、**🔬 自适应真实 TDEE 校准引擎**（≥14 天数据自动反推个人真实消耗并一键校准全站目标）、目标体重与目标虚线、体重曲线、距目标差距与预计周数；训练量趋势柱状图 + 训练记录 |
@@ -111,7 +111,7 @@ npm run check:css  # 检查 HTML/JS 中用到的 class 是否都有样式
 
 ## 数据与存储
 
-- 主状态：`localStorage['fitdaily-state']`（一个 JSON，含 profile / settings / schedule / weights / sessions / checkins / overrides / waterLogs / carbCycle / calorieBank / achievements / injuries / injuryBackup / deload / adaptiveTdee / ai 等）
+- 主状态：`localStorage['fitdaily-state']`（一个 JSON，含 profile / settings / schedule / weights / sessions / checkins / overrides / waterLogs / mealLogs / carbCycle / calorieBank / achievements / injuries / injuryBackup / deload / adaptiveTdee / ai 等）
 - AI 密钥：`localStorage['fitdaily-ai-key']`（独立存储 API Key，绝不写入 `fitdaily-state`，也不随 JSON 备份导出）
 - 首屏与提醒：`fitdaily-theme`、`fitdaily-font`、`fitdaily-train-notify`、`fitdaily-train-lastnotify`
 - 兼容旧版：首次打开会自动把 `fitplan-*` 旧键迁移到 `fitdaily-*`
@@ -142,7 +142,7 @@ fit-app/
 │   └── app.js                # 应用外壳：状态与持久化、导航、表单、渲染调度
 ├── img/                      # 40 张动作演示动图（webp）+ 成就徽章 + PWA 图标
 ├── scripts/                  # 零依赖本地服务器、图标生成、CSS 覆盖检查、演示图下载
-├── tests/                    # 算法 / 训练数据 / 营养数据 / 集成冒烟（共 116 项断言）
+├── tests/                    # 算法 / 训练数据 / 营养数据 / 集成冒烟（共 117 项断言）
 ├── docs/
 │   ├── design-v2.md          # 设计规范（令牌、布局、组件、仪表盘 DOM）
 │   ├── api.md                # FP 前端 API 与模块契约
@@ -160,8 +160,8 @@ fit-app/
 ## 测试与校验
 
 ```bash
-npm test           # 116 项：core 48 / data 18 / nutrition 14 / smoke 36
-npm run check:css  # 365 个 class 覆盖检查
+npm test           # 117 项：core 49 / data 18 / nutrition 14 / smoke 36
+npm run check:css  # 369 个 class 覆盖检查
 ```
 
 ---
@@ -199,7 +199,7 @@ npm run check:css  # 365 个 class 覆盖检查
 - 新增 **🔬 自适应真实 TDEE 校准 & 7 日均线**：基于 ≥14 天体重移动均值趋势与摄入变化反推个人真实 TDEE，支持一键校准全站目标或恢复公式估算
 - 新增 **🧩 残余营养素凑单器**：输入剩余蛋白/碳水/脂肪缺口与热量上限，从食物库自动拼出高匹配补餐搭配
 - 升级 **⚡ AI 结构化行动卡片 & 📷 多模态识图**：AI 可附带 `fitdaily-action` 行动卡实现换动作、记入热量银行、开减载/伤病护盾或录体重（确认应用 + 一键撤销）；支持上传餐盘或体测单图片配合视觉模型识别
-- 自动化测试扩展至 **116 项断言**与 **365 个 CSS class** 严格校验；版本号升级到 **1.5.0**，`sw.js` 缓存更新为 `fitdaily-shell-v1.5.0`
+- 自动化测试扩展至 **117 项断言**与 **369 个 CSS class** 严格校验；版本号升级到 **1.5.0**，`sw.js` 缓存更新为 `fitdaily-shell-v1.5.0`
 
 ### v1.4（2026-12）
 

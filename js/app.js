@@ -87,6 +87,7 @@
       sessions: [],
       customFoods: [],
       waterLogs: {},
+      mealLogs: {},
       calorieBank: { entries: [] },
       carbCycle: { enabled: false, highPct: 12 },
       achievements: { customGoal: null },
@@ -145,7 +146,7 @@
     if (raw.calorieBank && typeof raw.calorieBank === 'object' && Array.isArray(raw.calorieBank.entries)) {
       st.calorieBank = { entries: raw.calorieBank.entries.slice(-100) };
     }
-    ['overrides', 'checkins', 'waterLogs'].forEach(function (k) {
+    ['overrides', 'checkins', 'waterLogs', 'mealLogs'].forEach(function (k) {
       if (raw[k] && typeof raw[k] === 'object') st[k] = raw[k];
     });
     ['weights', 'sessions', 'customFoods'].forEach(function (k) {

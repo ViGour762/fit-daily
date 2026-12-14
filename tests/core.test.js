@@ -559,6 +559,28 @@ test('AI 流式输出中剥离未闭合 fitdaily-action 代码块并识别 json 
   assert.strictEqual(jRes.actions[0].kcal, 600);
 });
 
+test('今日已吃记录计算正常三餐剩余与真实超标，AI 识餐解析 log_meal', () => {
+  const base = core.calcNutrition(profile, 15);
+  const mealLogs = {
+    '2026-12-14': [
+      { id: '1', name: '午餐沙拉', kcal: 600, protein: 56, carbs: 53, fat: 17.5 }
+    ]
+  };
+  const s1 = core.calcMealLogSummary(mealLogs, base, '2026-12-14');
+  assert.strictEqual(s1.eaten.kcal, 600);
+  assert.strictEqual(s1.remain.kcal, base.target - 600);
+  assert.strictEqual(s1.overeatKcal, 0, '正常 600 kcal 午餐不应判定为超标');
+
+  mealLogs['2026-12-14'].push({ id: '2', name: '聚餐加餐', kcal: 1600, protein: 40, carbs: 150, fat: 80 });
+  const s2 = core.calcMealLogSummary(mealLogs, base, '2026-12-14');
+  assert.strictEqual(s2.overeatKcal, 2200 - base.target);
+
+  const actRes = core.parseAiActions('识别如下：\n```fitdaily-action\n{"type":"log_meal","name":"午餐沙拉","kcal":600,"protein":56,"carbs":53,"fat":17.5}\n```');
+  assert.strictEqual(actRes.actions.length, 1);
+  assert.strictEqual(actRes.actions[0].type, 'log_meal');
+  assert.strictEqual(actRes.actions[0].kcal, 600);
+});
+
 console.log('\n----------------------------------------');
 console.log('通过 ' + passed + ' 项，失败 ' + failed + ' 项');
 if (failed > 0) process.exitCode = 1;

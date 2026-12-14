@@ -616,10 +616,64 @@
 
     node.innerHTML =
       dietCardHTML(effectivePlan, mp, meals, sources, selected, todayNut) +
+      mealLogHTML(todayNut) +
       calorieBankHTML(todayNut) +
       macroPuzzleHTML(todayNut) +
       suggestionsHTML(plan) +
       shoppingHTML(plan, mp, selected.source);
+  }
+
+  function mealLogHTML(todayNut) {
+    if (!FP.core || typeof FP.core.calcMealLogSummary !== 'function') return '';
+    var st = getState();
+    var sum = FP.core.calcMealLogSummary(st.mealLogs, todayNut);
+    var fillPct = Math.min(100, Math.max(0, sum.kcalPct || 0));
+
+    var extraBtns = [];
+    if (sum.remain.kcal > 0 || sum.remain.protein > 0) {
+      extraBtns.push('<button type="button" class="btn btn-soft btn-sm" data-action="fillPuzzleFromRemain">把剩余缺口填入凑单器</button>');
+    }
+    if (sum.overeatKcal > 0) {
+      extraBtns.push('<button type="button" class="btn btn-primary btn-sm" data-action="transferOvereatToBank" data-kcal="' + sum.overeatKcal + '">将超标部分 (+' + sum.overeatKcal + ' kcal) 转入热量银行摊销</button>');
+    }
+
+    var listHtml = sum.entries.length
+      ? '<ul class="bank-list">' + sum.entries.slice().reverse().map(function (m) {
+          return '<li class="bank-item">' +
+            '<span class="bank-item-info"><span class="bank-badge">已吃</span> <b>' + esc(m.name || '餐食') + '</b> · ' +
+              num(m.kcal) + ' kcal（蛋白 ' + num(m.protein, 1) + 'g / 碳水 ' + num(m.carbs, 1) + 'g / 脂肪 ' + num(m.fat, 1) + 'g）</span>' +
+            '<button type="button" class="btn btn-ghost btn-sm" data-action="mealDel" data-id="' + esc(m.id) + '">删除</button>' +
+          '</li>';
+        }).join('') + '</ul>'
+      : '<p class="diet-hint">今天还没有记录三餐。正常三餐与 AI 拍照识餐会自动记在这里（不计入爆碳摊销），帮你看今天还剩多少热量与蛋白缺口。</p>';
+
+    return '<div class="panel">' +
+      '<div class="shop-head">' +
+        '<h2 class="panel-title">🍽 今日已吃记录（' + esc(sum.date) + '）</h2>' +
+        '<span class="badge">目标 ' + num(sum.target.kcal) + ' kcal</span>' +
+      '</div>' +
+      '<div class="meal-log-bar" role="progressbar" aria-valuenow="' + fillPct + '" aria-valuemin="0" aria-valuemax="100">' +
+        '<div class="meal-log-fill" style="width:' + fillPct + '%"></div>' +
+      '</div>' +
+      '<div class="bank-grid">' +
+        '<div class="bank-stat"><span>今日已吃</span><b>' + num(sum.eaten.kcal) + ' kcal</b></div>' +
+        '<div class="bank-stat"><span>今日剩余</span><b>' + num(sum.remain.kcal) + ' kcal</b></div>' +
+        '<div class="bank-stat"><span>剩余 P / C / F</span><b>' + num(sum.remain.protein, 0) + ' / ' + num(sum.remain.carbs, 0) + ' / ' + num(sum.remain.fat, 0) + ' g</b></div>' +
+      '</div>' +
+      (sum.overeatKcal > 0 ? '<p class="meal-log-over">今日总摄入已超出目标 <b>+' + num(sum.overeatKcal) + ' kcal</b>，可选择仅把超出部分转入周热量银行平滑摊销。</p>' : '') +
+      (extraBtns.length ? '<div class="quick-links">' + extraBtns.join('') + '</div>' : '') +
+      '<form class="meal-log-form" data-role="mealLogForm">' +
+        '<div class="form-row">' +
+          '<label class="field"><span class="field-label">餐食名称</span><input type="text" data-field="mName" maxlength="36" placeholder="如：午餐 · 鸡胸肉沙拉" /></label>' +
+          '<label class="field"><span class="field-label">热量 (kcal)</span><input type="number" data-field="mKcal" min="10" max="4000" step="10" placeholder="600" inputmode="numeric" /></label>' +
+          '<label class="field"><span class="field-label">蛋白 (g)</span><input type="number" data-field="mProtein" min="0" max="300" step="0.5" placeholder="45" inputmode="decimal" /></label>' +
+          '<label class="field"><span class="field-label">碳水 (g)</span><input type="number" data-field="mCarbs" min="0" max="600" step="0.5" placeholder="50" inputmode="decimal" /></label>' +
+          '<label class="field"><span class="field-label">脂肪 (g)</span><input type="number" data-field="mFat" min="0" max="250" step="0.5" placeholder="15" inputmode="decimal" /></label>' +
+        '</div>' +
+        '<div class="form-actions"><button type="submit" class="btn btn-primary btn-sm">记入今日已吃</button></div>' +
+      '</form>' +
+      listHtml +
+    '</div>';
   }
 
   function puzzleResultsHTML() {
@@ -710,7 +764,7 @@
             '<button type="button" class="btn btn-ghost btn-sm" data-action="bankDel" data-id="' + esc(e.id) + '">撤销</button>' +
           '</li>';
         }).join('') + '</ul>'
-      : '<p class="diet-hint">本周暂无热量银行记录。聚餐前可提前存额度，或超标后自动平摊到本周剩余天数（锁死蛋白质与 BMR 底线）。</p>';
+      : '<p class="diet-hint">仅用于记录「主动少吃预存」或「超出全天目标后的聚餐摊销」（正常三餐请记在上方的今日已吃记录）。</p>';
 
     return '<div class="panel">' +
       '<div class="shop-head">' +
@@ -1288,6 +1342,30 @@
       Promise.resolve(FP.util.copy(txt)).then(function (ok) {
         FP.toast(ok ? '已复制补餐搭配到剪贴板' : '复制失败，请手动选中', !ok);
       });
+    } else if (action === 'mealDel') {
+      var mid = btn.getAttribute('data-id');
+      var mToday = FP.core.todayISO();
+      if (st.mealLogs && Array.isArray(st.mealLogs[mToday])) {
+        st.mealLogs[mToday] = st.mealLogs[mToday].filter(function (m) { return m && m.id !== mid; });
+        FP.save();
+        renderDiet();
+        FP.toast('已删除该条饮食记录');
+      }
+    } else if (action === 'fillPuzzleFromRemain') {
+      var tn = getTodayNutrition();
+      var mSum = FP.core.calcMealLogSummary(st.mealLogs, tn);
+      puzzleState.protein = Math.round(mSum.remain.protein);
+      puzzleState.carbs = Math.round(mSum.remain.carbs);
+      puzzleState.fat = Math.round(mSum.remain.fat);
+      puzzleState.maxKcal = Math.max(50, Math.round(mSum.remain.kcal));
+      renderDiet();
+      FP.toast('已将今日剩余营养缺口填入凑单器');
+    } else if (action === 'transferOvereatToBank') {
+      var ovKcal = Math.round(toNum(btn.getAttribute('data-kcal'), 0));
+      if (ovKcal > 0) {
+        addBankEntry('overeat', ovKcal, '今日实际摄入超出部分');
+        FP.toast('已将超标部分 +' + ovKcal + ' kcal 转入周热量银行摊销');
+      }
     }
   }
 
@@ -1295,7 +1373,38 @@
     var form = event.target && event.target.closest ? event.target.closest('[data-role]') : null;
     if (!form) return;
     var role = form.getAttribute('data-role');
-    if (role === 'bankOvereatForm') {
+    if (role === 'mealLogForm') {
+      event.preventDefault();
+      var nameEl = form.querySelector('[data-field="mName"]');
+      var name = trimText(nameEl && nameEl.value) || '日常餐食';
+      var protein = readNumberField(form, 'mProtein', 300);
+      var carbs = readNumberField(form, 'mCarbs', 600);
+      var fat = readNumberField(form, 'mFat', 250);
+      var kcal = readNumberField(form, 'mKcal', 4000);
+      if (!kcal && (protein || carbs || fat)) {
+        kcal = round(protein * 4 + carbs * 4 + fat * 9, 0);
+      }
+      if (!kcal || kcal < 10) {
+        FP.toast('请填写餐食热量或至少一项三大营养素', true);
+        return;
+      }
+      var st = getState();
+      if (!st.mealLogs || typeof st.mealLogs !== 'object') st.mealLogs = {};
+      var today = FP.core.todayISO();
+      if (!Array.isArray(st.mealLogs[today])) st.mealLogs[today] = [];
+      st.mealLogs[today].push({
+        id: 'ml-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
+        name: name.slice(0, 36),
+        kcal: round(kcal, 0),
+        protein: round(protein, 1),
+        carbs: round(carbs, 1),
+        fat: round(fat, 1),
+        at: new Date().toISOString()
+      });
+      FP.save();
+      renderDiet();
+      FP.toast('已记入今日已吃：' + name + '（' + round(kcal, 0) + ' kcal）');
+    } else if (role === 'bankOvereatForm') {
       event.preventDefault();
       var input = form.querySelector('[data-field="overeatKcal"]');
       var kcal = Math.round(toNum(input && input.value, 0));

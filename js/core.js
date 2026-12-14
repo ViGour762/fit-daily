@@ -1346,13 +1346,20 @@
       lines.push('【近期体重】' + sortedW.map(function (w) { return w.date + ':' + w.kg + 'kg'; }).join('、') +
         (st.targetWeight ? ('（目标 ' + st.targetWeight + 'kg）') : ''));
     }
-    lines.push('【可执行卡片规范】当需要直接帮用户调整计划、记入聚餐/体重/伤病/减载时，可在回复末尾附带一个 ```fitdaily-action 代码块（JSON 对象或数组），支持的 type：' +
-      '1) swap_exercise {"type":"swap_exercise","slot":"0-0","name":"新动作名","sets":3,"reps":"8-12","rest":90,"muscle":"肌群","tip":"要点"}；' +
-      '2) add_calorie_bank {"type":"add_calorie_bank","entryType":"overeat|save","kcal":500,"note":"原因"}；' +
-      '3) toggle_carb_cycle {"type":"toggle_carb_cycle","enabled":true,"highPct":12}；' +
-      '4) set_deload {"type":"set_deload","active":true,"mode":"volume|weight","days":7}；' +
-      '5) set_injuries {"type":"set_injuries","zones":["shoulder"]}；' +
-      '6) log_weight {"type":"log_weight","kg":68.5,"bodyFat":18.5,"date":"YYYY-MM-DD"}。仅在确实建议改动数据时输出。');
+    var mealSum = calcMealLogSummary(st.mealLogs, extra.todayNutrition || plan);
+    if (mealSum.entries.length) {
+      lines.push('【今日已吃】已记 ' + mealSum.entries.length + ' 餐共 ' + mealSum.eaten.kcal + ' kcal（蛋白 ' +
+        mealSum.eaten.protein + 'g / 碳水 ' + mealSum.eaten.carbs + 'g / 脂肪 ' + mealSum.eaten.fat +
+        'g），今日剩余 ' + mealSum.remain.kcal + ' kcal（剩余蛋白 ' + mealSum.remain.protein + 'g）。');
+    }
+    lines.push('【可执行卡片规范】当需要直接帮用户记录三餐、调整计划或记入聚餐超标/体重/伤病/减载时，可在回复末尾附带一个 ```fitdaily-action 代码块（JSON 对象或数组），支持的 type：' +
+      '1) log_meal {"type":"log_meal","name":"午餐：鸡胸肉沙拉","kcal":600,"protein":56,"carbs":53,"fat":17.5}（正常三餐、加餐、拍照识餐一律用 log_meal，绝不用 add_calorie_bank）；' +
+      '2) add_calorie_bank {"type":"add_calorie_bank","entryType":"overeat|save","kcal":500,"note":"原因"}（仅当用户明确超出全天目标要摊销、或主动少吃预存聚餐额度时才用）；' +
+      '3) swap_exercise {"type":"swap_exercise","slot":"0-0","name":"新动作名","sets":3,"reps":"8-12","rest":90,"muscle":"肌群","tip":"要点"}；' +
+      '4) toggle_carb_cycle {"type":"toggle_carb_cycle","enabled":true,"highPct":12}；' +
+      '5) set_deload {"type":"set_deload","active":true,"mode":"volume|weight","days":7}；' +
+      '6) set_injuries {"type":"set_injuries","zones":["shoulder"]}；' +
+      '7) log_weight {"type":"log_weight","kg":68.5,"bodyFat":18.5,"date":"YYYY-MM-DD"}。仅在确实建议改动数据时输出。');
     return lines.join('\n');
   }
 
@@ -2049,8 +2056,48 @@
     return out;
   }
 
+  /** 今日已吃餐食汇总（与周热量银行严格分离，仅累计正常三餐/加餐并对比今日目标计算剩余与真实超标） */
+  function calcMealLogSummary(mealLogs, todayNut, todayIso) {
+    var today = todayIso || todayISO();
+    var map = mealLogs && typeof mealLogs === 'object' ? mealLogs : {};
+    var rawList = Array.isArray(map[today]) ? map[today] : [];
+    var sumKcal = 0, sumP = 0, sumC = 0, sumF = 0;
+    rawList.forEach(function (m) {
+      if (!m || typeof m !== 'object') return;
+      sumKcal += Math.max(0, toNum(m.kcal, 0));
+      sumP += Math.max(0, toNum(m.protein, 0));
+      sumC += Math.max(0, toNum(m.carbs, 0));
+      sumF += Math.max(0, toNum(m.fat, 0));
+    });
+    var eaten = {
+      kcal: round(sumKcal, 0),
+      protein: round(sumP, 1),
+      carbs: round(sumC, 1),
+      fat: round(sumF, 1)
+    };
+    var tKcal = todayNut ? Math.max(0, toNum(todayNut.target, 0)) : 0;
+    var tP = todayNut ? Math.max(0, toNum(todayNut.protein, 0)) : 0;
+    var tC = todayNut ? Math.max(0, toNum(todayNut.carbs, 0)) : 0;
+    var tF = todayNut ? Math.max(0, toNum(todayNut.fat, 0)) : 0;
+    return {
+      date: today,
+      entries: rawList,
+      eaten: eaten,
+      target: { kcal: round(tKcal, 0), protein: round(tP, 0), carbs: round(tC, 0), fat: round(tF, 0) },
+      remain: {
+        kcal: tKcal > 0 ? Math.max(0, round(tKcal - eaten.kcal, 0)) : 0,
+        protein: tP > 0 ? Math.max(0, round(tP - eaten.protein, 1)) : 0,
+        carbs: tC > 0 ? Math.max(0, round(tC - eaten.carbs, 1)) : 0,
+        fat: tF > 0 ? Math.max(0, round(tF - eaten.fat, 1)) : 0
+      },
+      overeatKcal: tKcal > 0 ? Math.max(0, round(eaten.kcal - tKcal, 0)) : 0,
+      kcalPct: tKcal > 0 ? pct(eaten.kcal, tKcal) : 0
+    };
+  }
+
   /** #8 解析 AI 回复中的 ```fitdaily-action``` 结构化行动卡片（白名单校验） */
   var ALLOWED_AI_ACTIONS = {
+    log_meal: 1,
     swap_exercise: 1,
     add_calorie_bank: 1,
     toggle_carb_cycle: 1,
@@ -2063,6 +2110,27 @@
     if (!raw || typeof raw !== 'object') return null;
     var type = String(raw.type || '').trim();
     if (!ALLOWED_AI_ACTIONS[type]) return null;
+
+    if (type === 'log_meal') {
+      var mealKcal = Math.round(clamp(toNum(raw.kcal, 0), 0, 4000));
+      var mp = round(clamp(toNum(raw.protein, 0), 0, 300), 1);
+      var mc = round(clamp(toNum(raw.carbs, 0), 0, 600), 1);
+      var mf = round(clamp(toNum(raw.fat, 0), 0, 250), 1);
+      if (!mealKcal) mealKcal = Math.round(mp * 4 + mc * 4 + mf * 9);
+      if (mealKcal < 10) return null;
+      var mName = String(raw.name || raw.note || '今日餐食').trim().slice(0, 36) || '今日餐食';
+      var mDate = (typeof raw.date === 'string' && parseISO(raw.date)) ? raw.date : todayISO();
+      return {
+        type: type,
+        name: mName,
+        kcal: mealKcal,
+        protein: mp,
+        carbs: mc,
+        fat: mf,
+        date: mDate,
+        summary: '记入今日已吃：' + mName + '（' + mealKcal + ' kcal · 蛋白 ' + mp + 'g / 碳水 ' + mc + 'g / 脂肪 ' + mf + 'g）'
+      };
+    }
 
     if (type === 'swap_exercise') {
       var slot = String(raw.slot || '').trim();
@@ -2422,6 +2490,7 @@
     calcWeightMovingAvg: calcWeightMovingAvg,
     calcAdaptiveTdee: calcAdaptiveTdee,
     solveMacroPuzzle: solveMacroPuzzle,
+    calcMealLogSummary: calcMealLogSummary,
     parseAiActions: parseAiActions
   };
 
