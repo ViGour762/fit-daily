@@ -794,8 +794,20 @@
           '<button type="button" class="btn btn-ghost btn-sm" data-action="bankSave" data-kcal="150">存 150 kcal</button>' +
           '<button type="button" class="btn btn-ghost btn-sm" data-action="bankSave" data-kcal="200">存 200 kcal</button>' +
           '<button type="button" class="btn btn-ghost btn-sm" data-action="bankSave" data-kcal="300">存 300 kcal</button>' +
-          (b.savedCreditKcal > 0 ? '<button type="button" class="btn btn-primary btn-sm" data-action="bankSpend" data-kcal="' + b.savedCreditKcal + '">今日聚餐提取 ' + num(b.savedCreditKcal) + ' kcal</button>' : '') +
         '</div>' +
+        (b.savedCreditKcal > 0
+          ? ('<div class="bank-action-group">' +
+              '<span class="field-label">提取已存聚餐额度（可分次）：</span>' +
+              [150, 300, 500].filter(function (v) { return v < b.savedCreditKcal; }).map(function (v) {
+                return '<button type="button" class="btn btn-ghost btn-sm" data-action="bankSpend" data-kcal="' + v + '">取 ' + v + ' kcal</button>';
+              }).join('') +
+              '<form class="bank-form" data-role="bankSpendForm">' +
+                '<input type="number" data-field="spendKcal" min="10" max="' + esc(String(b.savedCreditKcal)) + '" step="10" placeholder="自定义 kcal" inputmode="numeric" />' +
+                '<button type="submit" class="btn btn-soft btn-sm">自定义提取</button>' +
+              '</form>' +
+              '<button type="button" class="btn btn-primary btn-sm" data-action="bankSpend" data-kcal="' + b.savedCreditKcal + '">全部提取 ' + num(b.savedCreditKcal) + ' kcal</button>' +
+            '</div>')
+          : '') +
       '</div>' +
       entriesHtml +
     '</div>';
@@ -1303,10 +1315,18 @@
         FP.toast('已存入 ' + skcal + ' kcal 到本周聚餐额度');
       }
     } else if (action === 'bankSpend') {
+      var tnBank = getTodayNutrition();
+      var maxCredit = (tnBank && tnBank.bank && tnBank.bank.savedCreditKcal) || 0;
       var pkcal = Math.round(toNum(btn.getAttribute('data-kcal'), 0));
-      if (pkcal > 0) {
-        addBankEntry('spend', pkcal, '使用聚餐额度');
-        FP.toast('已提取 ' + pkcal + ' kcal 聚餐额度到今日目标');
+      if (maxCredit <= 0) {
+        FP.toast('当前没有可提取的聚餐额度', true);
+        return;
+      }
+      var take = Math.min(pkcal, maxCredit);
+      if (take > 0) {
+        addBankEntry('spend', take, '使用聚餐额度');
+        var leftAfter = maxCredit - take;
+        FP.toast('已提取 ' + take + ' kcal 到今日目标' + (leftAfter > 0 ? '（剩余已存额度 ' + leftAfter + ' kcal）' : '（已全部提取）'));
       }
     } else if (action === 'bankDel') {
       var id = btn.getAttribute('data-id');
@@ -1414,6 +1434,27 @@
       }
       addBankEntry('overeat', kcal, '自定义超标');
       FP.toast('已记录超标 +' + kcal + ' kcal，将自动摊销');
+    } else if (role === 'bankSpendForm') {
+      event.preventDefault();
+      var tnSp = getTodayNutrition();
+      var maxAvail = (tnSp && tnSp.bank && tnSp.bank.savedCreditKcal) || 0;
+      if (maxAvail <= 0) {
+        FP.toast('当前没有可提取的聚餐额度', true);
+        return;
+      }
+      var sInput = form.querySelector('[data-field="spendKcal"]');
+      var sk = Math.round(toNum(sInput && sInput.value, 0));
+      if (!isFinite(sk) || sk < 10) {
+        FP.toast('请输入 10–' + maxAvail + ' kcal 之间的提取数值', true);
+        return;
+      }
+      if (sk > maxAvail) {
+        FP.toast('最多可提取当前已存额度 ' + maxAvail + ' kcal', true);
+        return;
+      }
+      addBankEntry('spend', sk, '使用聚餐额度');
+      var remainCred = maxAvail - sk;
+      FP.toast('已自定义提取 ' + sk + ' kcal 到今日目标' + (remainCred > 0 ? '（剩余额度 ' + remainCred + ' kcal）' : ''));
     } else if (role === 'puzzleForm') {
       event.preventDefault();
       puzzleState.protein = readNumberField(form, 'pProtein', 200);

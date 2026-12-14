@@ -481,10 +481,14 @@ check('v1.5 减载周降组数、自适应 TDEE 覆盖、伤病护盾与 AI 行�
   }
   FP.state.injuries = [];
 
+  const todayIso = FP.core.todayISO();
+  const wkStart = FP.core.isoDate(FP.core.startOfWeek(FP.core.parseISO(todayIso)));
+  FP.state.calorieBank = { entries: [{ id: 's1', date: todayIso, weekStart: wkStart, type: 'save', deltaKcal: -400 }] };
   FP.go('diet');
   const dietHtml = getEl('dietContent').innerHTML;
-  if (dietHtml.indexOf('残余营养素凑单器') === -1 || dietHtml.indexOf('今日已吃记录') === -1) {
-    throw new Error('饮食页未渲染今日已吃记录或残余营养素凑单器');
+  FP.state.calorieBank = { entries: [] };
+  if (dietHtml.indexOf('残余营养素凑单器') === -1 || dietHtml.indexOf('今日已吃记录') === -1 || dietHtml.indexOf('bankSpendForm') === -1) {
+    throw new Error('饮食页未渲染今日已吃记录、凑单器或自定义提取表单');
   }
 
   FP.go('weight');
