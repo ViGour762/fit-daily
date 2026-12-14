@@ -104,7 +104,7 @@
       settings: {
         theme: 'light', font: 16, weightUnit: 'kg', heightUnit: 'cm',
         waterInterval: 60, waterOn: false, volumeMetric: 'sets',
-        voiceCoach: false, tempoMode: 'off', barWeightKg: 20
+        tempoMode: 'off', barWeightKg: 20
       },
       proteinSource: 0,
       ui: { view: 'home', month: null }

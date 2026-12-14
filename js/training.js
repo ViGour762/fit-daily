@@ -1292,31 +1292,11 @@
       platesHtml;
   }
 
-  function speak(msg) {
-    try {
-      var st = state();
-      if (!st.settings || !st.settings.voiceCoach) return;
-      if (!root.speechSynthesis || typeof root.SpeechSynthesisUtterance !== 'function') return;
-      if (root.speechSynthesis.cancel) root.speechSynthesis.cancel();
-      var u = new root.SpeechSynthesisUtterance(String(msg || ''));
-      u.lang = 'zh-CN';
-      u.rate = 1.05;
-      root.speechSynthesis.speak(u);
-    } catch (e) { /* 语音不支持时静默忽略 */ }
-  }
-
   function syncCoachBar() {
-    var vBtn = getEl('sessionVoiceBtn');
     var tBtn = getEl('sessionTempoBtn');
     var pBtn = getEl('sessionPlateBtn');
     var st = state();
     var settings = st.settings || {};
-    var voiceOn = !!settings.voiceCoach;
-    if (vBtn) {
-      vBtn.textContent = voiceOn ? '🔊 语音私教' : '🔇 语音私教';
-      vBtn.classList.toggle('active', voiceOn);
-      vBtn.setAttribute('aria-pressed', voiceOn ? 'true' : 'false');
-    }
     var presets = coreRef().TEMPO_PRESETS || {};
     var mode = presets[settings.tempoMode] ? settings.tempoMode : 'off';
     if (tBtn) {
@@ -1466,7 +1446,6 @@
       resting: false,
       restEnd: 0,
       restTotal: 0,
-      restSpoken5: false,
       startedAt: Date.now()
     };
     S.plateOpen = false;
@@ -1477,7 +1456,6 @@
     requestWakeLock();
     ensureAudio();
     renderSession();
-    speak('开始训练：' + day.exercises[0].name);
     var doneBtn = getEl('sessionDoneBtn');
     if (doneBtn && doneBtn.focus) { try { doneBtn.focus(); } catch (e) { /* 忽略 */ } }
   }
@@ -1549,7 +1527,6 @@
     s.resting = true;
     s.restTotal = sec;
     s.restEnd = Date.now() + sec * 1000;
-    s.restSpoken5 = false;
     stopTempo();
     ensureTicker();
   }
@@ -1575,7 +1552,6 @@
     if (swapPanel) swapPanel.hidden = true;
     loadExerciseDefaults(s.exIdx);
     renderSession();
-    speak('下一个动作：' + s.exercises[s.exIdx].name);
   }
 
   function sessionSkip() {
@@ -1829,16 +1805,10 @@
     var s = S.session;
     if (s && s.resting) {
       var rest = Math.ceil((s.restEnd - Date.now()) / 1000);
-      if (rest <= 5 && rest > 0 && !s.restSpoken5) {
-        s.restSpoken5 = true;
-        var nextEx = s.exercises[s.exIdx];
-        speak('还有 5 秒，准备下一组' + (nextEx ? '：' + nextEx.name : ''));
-      }
       if (rest <= 0) {
         s.resting = false;
         renderSession();
         beep();
-        speak('休息结束，开始下一组');
       } else {
         text(getEl('sessionRestTime'), fmtClock(rest));
       }
@@ -2436,19 +2406,6 @@
             renderPlatePanel(curEx);
           }
           toast('已采纳建议：' + (adv.suggestedWeightKg > 0 ? (unit === 'jin' ? coreRef().kgToJin(adv.suggestedWeightKg) + ' 斤' : adv.suggestedWeightKg + ' kg') + ' × ' : '') + adv.suggestedReps + ' 次');
-        });
-      }
-
-      var voiceBtn = getEl('sessionVoiceBtn');
-      if (voiceBtn) {
-        voiceBtn.addEventListener('click', function () {
-          var st = state();
-          if (!st.settings) st.settings = {};
-          st.settings.voiceCoach = !st.settings.voiceCoach;
-          save();
-          syncCoachBar();
-          if (st.settings.voiceCoach) speak('语音私教已开启');
-          toast(st.settings.voiceCoach ? '已开启语音私教' : '已关闭语音私教');
         });
       }
 
