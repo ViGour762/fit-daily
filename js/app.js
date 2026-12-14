@@ -12,7 +12,7 @@
   var STORAGE_KEY = 'fitdaily-state';
   var THEME_KEY = 'fitdaily-theme';
   var FONT_KEY = 'fitdaily-font';
-  var APP_VERSION = '1.4.0';
+  var APP_VERSION = '1.5.0';
 
   var VIEWS = ['home', 'training', 'diet', 'weight', 'achievements', 'settings'];
 
@@ -90,6 +90,10 @@
       calorieBank: { entries: [] },
       carbCycle: { enabled: false, highPct: 12 },
       achievements: { customGoal: null },
+      injuries: [],
+      injuryBackup: {},
+      deload: { active: false, until: null, mode: 'volume' },
+      adaptiveTdee: { appliedKcal: null, appliedAt: null },
       ai: {
         baseUrl: 'https://api.deepseek.com/v1',
         model: 'deepseek-chat',
@@ -98,7 +102,8 @@
       },
       settings: {
         theme: 'light', font: 16, weightUnit: 'kg', heightUnit: 'cm',
-        waterInterval: 60, waterOn: false, volumeMetric: 'sets'
+        waterInterval: 60, waterOn: false, volumeMetric: 'sets',
+        voiceCoach: false, tempoMode: 'off', barWeightKg: 20
       },
       proteinSource: 0,
       ui: { view: 'home', month: null }
@@ -110,13 +115,27 @@
     var def = defaultState();
     if (!raw || typeof raw !== 'object') return def;
     var st = JSON.parse(JSON.stringify(def));
-    ['profile', 'settings', 'schedule', 'ui', 'carbCycle', 'achievements'].forEach(function (k) {
+    ['profile', 'settings', 'schedule', 'ui', 'carbCycle', 'achievements', 'deload', 'adaptiveTdee'].forEach(function (k) {
       if (raw[k] && typeof raw[k] === 'object') {
         Object.keys(def[k]).forEach(function (f) {
           if (raw[k][f] !== undefined && raw[k][f] !== null) st[k][f] = raw[k][f];
         });
       }
     });
+    if (Array.isArray(raw.injuries)) {
+      st.injuries = raw.injuries.filter(function (z) {
+        return core.INJURY_ZONES ? !!core.INJURY_ZONES[z] : typeof z === 'string';
+      });
+    }
+    if (raw.injuryBackup && typeof raw.injuryBackup === 'object' && !Array.isArray(raw.injuryBackup)) {
+      st.injuryBackup = raw.injuryBackup;
+    }
+    st.deload.active = !!st.deload.active;
+    st.deload.mode = st.deload.mode === 'weight' ? 'weight' : 'volume';
+    if (st.adaptiveTdee.appliedKcal !== null) {
+      var ak = core.toNum(st.adaptiveTdee.appliedKcal, NaN);
+      st.adaptiveTdee.appliedKcal = isFinite(ak) && ak > 0 ? Math.round(ak) : null;
+    }
     if (raw.ai && typeof raw.ai === 'object') {
       if (typeof raw.ai.baseUrl === 'string' && raw.ai.baseUrl) st.ai.baseUrl = raw.ai.baseUrl;
       if (typeof raw.ai.model === 'string' && raw.ai.model) st.ai.model = raw.ai.model;
@@ -512,6 +531,16 @@
       setDelta -= (state.reduceLevel || 0);
       base.sets = Math.max(2, core.toNum(base.sets, 3) + setDelta);
       if (ov && ov.sets) base.sets = core.toNum(ov.sets, base.sets);
+      // 减载周模式：减组数至 60%（下限 2 组）或标记降重模式
+      var deload = state.deload;
+      if (deload && deload.active && (!deload.until || core.todayISO() <= deload.until)) {
+        if (deload.mode === 'weight') {
+          base.deloadMode = 'weight';
+        } else {
+          base.sets = Math.max(2, Math.round(base.sets * 0.6));
+          base.deloadMode = 'volume';
+        }
+      }
       // 演示图：优先用动作自带的 img 字段（可能为空串=该动作没有演示图），
       // 变式动作通过 imageKey 复用同一张 webp
       var imgKey = ex.imageKey || '';
@@ -549,7 +578,9 @@
   function plan() {
     if (!state.generatedAt) return null;
     if (planCache) return planCache;
-    planCache = core.calcNutrition(state.profile, state.adjust);
+    var applied = state.adaptiveTdee && core.toNum(state.adaptiveTdee.appliedKcal, NaN);
+    var opts = (isFinite(applied) && applied > 0) ? { overrideTdee: applied } : undefined;
+    planCache = core.calcNutrition(state.profile, state.adjust, opts);
     return planCache;
   }
 
@@ -1063,6 +1094,11 @@
   }
 
   function start() {
+    if (state.deload && state.deload.active && state.deload.until && core.todayISO() > state.deload.until) {
+      state.deload.active = false;
+      state.deload.until = null;
+      save();
+    }
     applyTheme(state.settings.theme === 'dark' ? 'dark' : 'light');
     applyFont(state.settings.font);
     fillForm();

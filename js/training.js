@@ -45,7 +45,11 @@
     audio: null,
     wakeLock: null,
     lastFocus: null,
-    selectedMuscle: null
+    selectedMuscle: null,
+    tempoTimer: null,
+    tempoPhaseIdx: 0,
+    tempoSecLeft: 0,
+    plateOpen: false
   };
 
   /* ------------------------------------------------------------------ *
@@ -449,9 +453,97 @@
       : '<p class="coverage-note">暂无可统计的动作。</p>';
     if (notes.length) html += '<p class="coverage-note">' + esc(notes.join(' ')) + '</p>';
     html += '<div class="quick-links"><button type="button" class="btn btn-primary" data-act="reduce">' +
-      esc(reduceLabel) + '</button></div>';
+      esc(reduceLabel) + '</button>' +
+      (!(st.deload && st.deload.active) ? '<button type="button" class="btn btn-soft" data-act="deload-start">开启 7 天减载周</button>' : '') +
+      '</div>';
     html += '</section>';
     return html;
+  }
+
+  function deloadBannerHtml() {
+    var c = coreRef();
+    if (typeof c.evalDeloadStatus !== 'function') return '';
+    var st = state();
+    var info = c.evalDeloadStatus(st.sessions, st.deload, todayISO());
+    if (!info.active && !info.recommendDeload) return '';
+    if (info.active) {
+      var volOn = info.mode !== 'weight';
+      return '<section class="panel deload-banner deload-banner-active">' +
+        '<div class="coverage-head">' +
+          '<h4>🌿 减载恢复周进行中（剩余 ' + num(info.daysLeft || 7) + ' 天 · 至 ' + esc(info.until || '7 天后') + '）</h4>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-act="deload-stop">提前结束减载</button>' +
+        '</div>' +
+        '<p class="coverage-note">' + (volOn ? '当前为「减组数模式」：每个动作训练组数已自动降至约 60%（下限 2 组）。' : '当前为「降重模式」：沉浸训练将按上次负重的 70% 自动预填建议重量。') + '</p>' +
+        '<div class="deload-actions">' +
+          '<div class="segmented" role="group" aria-label="减载方式">' +
+            '<button type="button" ' + clsAttr('seg-btn' + (volOn ? ' active' : '')) + ' data-act="deload-mode" data-mode="volume">减组数 (60%)</button>' +
+            '<button type="button" ' + clsAttr('seg-btn' + (!volOn ? ' active' : '')) + ' data-act="deload-mode" data-mode="weight">降负重 (70%)</button>' +
+          '</div>' +
+        '</div>' +
+      '</section>';
+    }
+    return '<section class="panel deload-banner">' +
+      '<div class="coverage-head">' +
+        '<h4>⚠ 周期疲劳预警：建议安排 7 天减载周</h4>' +
+        '<button type="button" class="btn btn-primary btn-sm" data-act="deload-start">开启 7 天减载</button>' +
+      '</div>' +
+      '<p class="coverage-note">' + esc(info.reason) + '</p>' +
+    '</section>';
+  }
+
+  function injuryShieldHtml(prog) {
+    var c = coreRef();
+    var zones = c.INJURY_ZONES || {};
+    var order = ['shoulder', 'lowerBack', 'knee', 'wrist', 'elbow'];
+    var st = state();
+    var active = Array.isArray(st.injuries) ? st.injuries : [];
+    var hasBackup = st.injuryBackup && Object.keys(st.injuryBackup).length > 0;
+    var riskySlots = [];
+
+    if (active.length && typeof c.checkInjuryRisk === 'function') {
+      (prog || []).forEach(function (day) {
+        (day.exercises || []).forEach(function (ex) {
+          var chk = c.checkInjuryRisk(ex, active);
+          if (chk.risky) riskySlots.push(ex);
+        });
+      });
+    }
+
+    var chips = order.map(function (k) {
+      var z = zones[k];
+      if (!z) return '';
+      var on = active.indexOf(k) !== -1;
+      return '<button type="button" ' + clsAttr('chip injury-chip' + (on ? ' active' : '')) +
+        ' data-act="toggle-injury" data-zone="' + esc(k) + '" aria-pressed="' + (on ? 'true' : 'false') + '">' +
+        esc(z.label) + '</button>';
+    }).join('');
+
+    var statusHtml = '';
+    if (active.length) {
+      var hints = active.map(function (k) { return zones[k] ? zones[k].hint : ''; }).filter(Boolean);
+      statusHtml = '<p class="coverage-note">' +
+        (riskySlots.length
+          ? ('检测到计划中有 <b>' + riskySlots.length + '</b> 个动作涉及不适部位负荷（已标红）。' + (hints[0] ? esc(hints[0]) : ''))
+          : ('当前计划已避开相关高风险动作。' + (hints[0] ? esc(hints[0]) : ''))) +
+      '</p>';
+    } else {
+      statusHtml = '<p class="coverage-note">如有肩/腰/膝/腕/肘短暂不适，可勾选对应部位，一键将高风险动作替换为关节友好动作。</p>';
+    }
+
+    var actionBtns = '';
+    if (riskySlots.length) {
+      actionBtns += '<button type="button" class="btn btn-primary btn-sm" data-act="apply-injury-swaps">一键安全替换 (' + riskySlots.length + ')</button>';
+    }
+    if (active.length || hasBackup) {
+      actionBtns += '<button type="button" class="btn btn-ghost btn-sm" data-act="clear-injuries">' + (hasBackup ? '解除护盾并恢复原动作' : '清空不适部位') + '</button>';
+    }
+
+    return '<section class="panel injury-card">' +
+      '<div class="coverage-head"><h4>🛡 伤病避雷护盾</h4><span>勾选不适部位自动避险</span></div>' +
+      '<div class="injury-chips">' + chips + '</div>' +
+      statusHtml +
+      (actionBtns ? '<div class="quick-links">' + actionBtns + '</div>' : '') +
+    '</section>';
   }
 
   function tableHeadHtml() {
@@ -474,12 +566,25 @@
         (mistake && fix ? '；' : '') +
         (fix ? '纠正：' + esc(fix) : '') + '</span>';
     }
+    var c = coreRef();
+    var st = state();
+    var inj = (typeof c.checkInjuryRisk === 'function' && Array.isArray(st.injuries) && st.injuries.length)
+      ? c.checkInjuryRisk(ex, st.injuries)
+      : { risky: false };
+    var injBadge = inj.risky
+      ? '<span class="injury-tag" title="' + esc(inj.reason) + '">⚠ 避险建议</span>'
+      : '';
+    var safeBtn = inj.risky
+      ? '<button type="button" class="btn btn-soft btn-sm" data-act="injury-swap" data-slot="' + esc(ex.slot) + '">安全替换</button>'
+      : '';
+
     return '<tr data-slot="' + esc(ex.slot) + '">' +
       '<td class="strong">' + (rowIndex + 1) + '</td>' +
       '<td>' +
         '<div class="demo-img-wrap">' + demoImgHtml(ex) + '</div>' +
-        '<span class="strong">' + esc(ex.name) + '</span>' +
+        '<span class="strong">' + esc(ex.name) + '</span>' + injBadge +
         '<div class="row-actions">' +
+          safeBtn +
           '<button type="button" class="btn btn-ghost" data-act="edit" data-slot="' + esc(ex.slot) + '">编辑</button>' +
           '<button type="button" class="btn btn-danger" data-act="del" data-slot="' + esc(ex.slot) + '">删除</button>' +
         '</div>' +
@@ -630,7 +735,9 @@
     if (!prog || !prog.length) return emptyHtml();
     var profil = state().profile || {};
     var html = planIntroHtml(prog, profil);
+    html += deloadBannerHtml();
     html += coverageHtml(prog, profil);
+    html += injuryShieldHtml(prog);
     html += recoveryHeatmapHtml(prog);
     prog.forEach(function (day, i) { html += dayCardHtml(day, i); });
     return html;
@@ -1075,6 +1182,10 @@
     var st = state();
     var unit = (FP.util && FP.util.weightUnit) ? FP.util.weightUnit() : 'kg';
     var last = c.lastExerciseLog ? c.lastExerciseLog(st.sessions, ex.key, ex.name) : null;
+    var deloadInfo = c.evalDeloadStatus ? c.evalDeloadStatus(st.sessions, st.deload, todayISO()) : null;
+    var advice = c.calcProgressionAdvice ? c.calcProgressionAdvice(st.sessions, ex, unit, deloadInfo) : null;
+    s.currentAdvice = advice;
+    s.currentRir = 'good';
 
     var unitEl = getEl('sessionWeightUnit');
     if (unitEl) unitEl.textContent = unit === 'jin' ? '斤' : 'kg';
@@ -1082,8 +1193,11 @@
     var wInput = getEl('sessionWeightInput');
     if (wInput) {
       wInput.step = unit === 'jin' ? '1' : '0.5';
-      if (last && last.weightKg > 0) {
-        wInput.value = String(FP.util && FP.util.unitWeightValue ? FP.util.unitWeightValue(last.weightKg) : last.weightKg);
+      var fillKg = (advice && advice.action === 'deload' && advice.suggestedWeightKg > 0)
+        ? advice.suggestedWeightKg
+        : (last && last.weightKg > 0 ? last.weightKg : 0);
+      if (fillKg > 0) {
+        wInput.value = String(FP.util && FP.util.unitWeightValue ? FP.util.unitWeightValue(fillKg) : fillKg);
       } else {
         wInput.value = '';
       }
@@ -1091,11 +1205,184 @@
 
     var rInput = getEl('sessionRepsInput');
     if (rInput) {
-      var defReps = (last && last.reps > 0)
-        ? last.reps
-        : Math.max(1, Math.round(c.parseReps ? c.parseReps(ex.reps) : 10) || 10);
+      var defReps = (advice && advice.action === 'deload' && advice.suggestedReps > 0)
+        ? advice.suggestedReps
+        : ((last && last.reps > 0)
+          ? last.reps
+          : Math.max(1, Math.round(c.parseReps ? c.parseReps(ex.reps) : 10) || 10));
       rInput.value = String(defReps);
     }
+    renderRirButtons();
+  }
+
+  function renderRirButtons() {
+    var row = getEl('sessionRirRow');
+    var s = S.session;
+    if (!row || !s) return;
+    var cur = s.currentRir || 'good';
+    var btns = row.querySelectorAll ? row.querySelectorAll('.rir-btn') : [];
+    Array.prototype.forEach.call(btns, function (btn) {
+      var on = btn.getAttribute('data-rir') === cur;
+      btn.classList.toggle('active', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
+  }
+
+  function renderSessionAdvice(ex) {
+    var box = getEl('sessionAdvice');
+    var txt = getEl('sessionAdviceText');
+    var btn = getEl('sessionApplyAdviceBtn');
+    var s = S.session;
+    if (!box || !txt || !s) return;
+    var advice = s.currentAdvice;
+    if (!advice) {
+      box.hidden = true;
+      return;
+    }
+    box.hidden = false;
+    txt.textContent = '💡 ' + advice.badge + '：' + advice.reason;
+    if (btn) btn.hidden = (advice.action === 'deload');
+  }
+
+  function renderPlatePanel(ex) {
+    var panel = getEl('sessionPlatePanel');
+    var s = S.session;
+    if (!panel) return;
+    if (!s || !S.plateOpen || s.resting) {
+      panel.hidden = true;
+      return;
+    }
+    var c = coreRef();
+    if (typeof c.calcBarbellPlates !== 'function') { panel.hidden = true; return; }
+    var inp = readSessionInputs(ex);
+    var st = state();
+    var barKg = (st.settings && toNum(st.settings.barWeightKg, 20)) || 20;
+    var res = c.calcBarbellPlates(inp.weightKg, barKg);
+
+    var barBtns = [20, 15, 10].map(function (b) {
+      var on = Math.round(barKg) === b;
+      return '<button type="button" ' + clsAttr('seg-btn' + (on ? ' active' : '')) + ' data-bar-kg="' + b + '">' + b + 'kg杆</button>';
+    }).join('');
+
+    var platesHtml = '';
+    if (res.emptyBar) {
+      platesHtml = '<p class="plate-summary">空杆（' + barKg + ' kg）或输入重量大于杆重即可查看单边配重。</p>';
+    } else {
+      var discs = res.flatPlates.map(function (w) {
+        var clsKey = String(w).replace('.', '_');
+        return '<span ' + clsAttr('plate-disc plate-' + clsKey) + ' title="' + w + ' kg">' + w + '</span>';
+      }).join('');
+      var perSideList = res.plates.map(function (p) { return p.kg + 'kg×' + p.count; }).join(' + ');
+      platesHtml =
+        '<div class="plate-visual">' +
+          '<div class="plate-sleeve plate-left">' + discs + '</div>' +
+          '<div class="plate-bar-shaft">' + barKg + 'kg</div>' +
+          '<div class="plate-sleeve plate-right">' + discs + '</div>' +
+        '</div>' +
+        '<p class="plate-summary">单边挂片：<b>' + esc(perSideList) + '</b>（共 ' + res.perSideKg + ' kg/边 · 总计 ' + res.achievedKg + ' kg' +
+        (res.remainderKg > 0 ? ' · 差 ' + res.remainderKg + ' kg' : '') + '）</p>';
+    }
+
+    panel.hidden = false;
+    panel.innerHTML =
+      '<div class="plate-bar-row">' +
+        '<span class="field-label">杠铃杆重</span>' +
+        '<div class="segmented">' + barBtns + '</div>' +
+      '</div>' +
+      platesHtml;
+  }
+
+  function speak(msg) {
+    try {
+      var st = state();
+      if (!st.settings || !st.settings.voiceCoach) return;
+      if (!root.speechSynthesis || typeof root.SpeechSynthesisUtterance !== 'function') return;
+      if (root.speechSynthesis.cancel) root.speechSynthesis.cancel();
+      var u = new root.SpeechSynthesisUtterance(String(msg || ''));
+      u.lang = 'zh-CN';
+      u.rate = 1.05;
+      root.speechSynthesis.speak(u);
+    } catch (e) { /* 语音不支持时静默忽略 */ }
+  }
+
+  function syncCoachBar() {
+    var vBtn = getEl('sessionVoiceBtn');
+    var tBtn = getEl('sessionTempoBtn');
+    var pBtn = getEl('sessionPlateBtn');
+    var st = state();
+    var settings = st.settings || {};
+    var voiceOn = !!settings.voiceCoach;
+    if (vBtn) {
+      vBtn.textContent = voiceOn ? '🔊 语音私教' : '🔇 语音私教';
+      vBtn.classList.toggle('active', voiceOn);
+      vBtn.setAttribute('aria-pressed', voiceOn ? 'true' : 'false');
+    }
+    var presets = coreRef().TEMPO_PRESETS || {};
+    var mode = presets[settings.tempoMode] ? settings.tempoMode : 'off';
+    if (tBtn) {
+      tBtn.textContent = '🥁 节拍：' + (mode === 'off' ? '关闭' : mode);
+      tBtn.classList.toggle('active', mode !== 'off');
+      tBtn.setAttribute('aria-pressed', mode !== 'off' ? 'true' : 'false');
+    }
+    if (pBtn) {
+      pBtn.classList.toggle('active', !!S.plateOpen);
+      pBtn.setAttribute('aria-pressed', S.plateOpen ? 'true' : 'false');
+    }
+  }
+
+  function stopTempo() {
+    if (S.tempoTimer) {
+      root.clearInterval(S.tempoTimer);
+      S.tempoTimer = null;
+    }
+    var phaseEl = getEl('sessionTempoPhase');
+    if (phaseEl) {
+      phaseEl.hidden = true;
+      phaseEl.textContent = '';
+    }
+  }
+
+  function syncTempoMetronome() {
+    var s = S.session;
+    var settings = state().settings || {};
+    var presets = coreRef().TEMPO_PRESETS || {};
+    var preset = presets[settings.tempoMode];
+    if (!s || s.resting || !preset || !preset.phases || !preset.phases.length) {
+      stopTempo();
+      return;
+    }
+    if (S.tempoTimer) return;
+    S.tempoPhaseIdx = 0;
+    S.tempoSecLeft = preset.phases[0].sec;
+    var phaseEl = getEl('sessionTempoPhase');
+    function showPhase() {
+      var ph = preset.phases[S.tempoPhaseIdx];
+      if (phaseEl && ph) {
+        phaseEl.hidden = false;
+        phaseEl.textContent = ph.name + ' ' + S.tempoSecLeft + 's';
+      }
+    }
+    showPhase();
+    beepTone(preset.phases[0].freq, 0.08);
+    S.tempoTimer = root.setInterval(function () {
+      var curS = S.session;
+      var curMode = state().settings && state().settings.tempoMode;
+      var curPreset = (coreRef().TEMPO_PRESETS || {})[curMode];
+      if (!curS || curS.resting || !curPreset || !curPreset.phases || !curPreset.phases.length) {
+        stopTempo();
+        return;
+      }
+      S.tempoSecLeft -= 1;
+      if (S.tempoSecLeft <= 0) {
+        S.tempoPhaseIdx = (S.tempoPhaseIdx + 1) % curPreset.phases.length;
+        var nextPh = curPreset.phases[S.tempoPhaseIdx];
+        S.tempoSecLeft = nextPh.sec;
+        beepTone(nextPh.freq, 0.09);
+      } else {
+        beepTone(330, 0.04);
+      }
+      showPhase();
+    }, 1000);
   }
 
   function readSessionInputs(ex) {
@@ -1174,11 +1461,15 @@
       exIdx: 0,
       done: day.exercises.map(function () { return 0; }),
       logs: day.exercises.map(function () { return []; }),
+      currentRir: 'good',
+      currentAdvice: null,
       resting: false,
       restEnd: 0,
       restTotal: 0,
+      restSpoken5: false,
       startedAt: Date.now()
     };
+    S.plateOpen = false;
     var swapPanel = getEl('sessionSwapPanel');
     if (swapPanel) swapPanel.hidden = true;
     loadExerciseDefaults(0);
@@ -1186,6 +1477,7 @@
     requestWakeLock();
     ensureAudio();
     renderSession();
+    speak('开始训练：' + day.exercises[0].name);
     var doneBtn = getEl('sessionDoneBtn');
     if (doneBtn && doneBtn.focus) { try { doneBtn.focus(); } catch (e) { /* 忽略 */ } }
   }
@@ -1225,8 +1517,13 @@
     text(getEl('sessionMeta'), [ex.muscle, num(ex.sets) + ' 组 × ' + (ex.reps || '—'),
       '组间休息 ' + num(ex.rest) + ' 秒'].filter(Boolean).join(' · '));
     text(getEl('sessionSetInfo'), '第 ' + (done + 1) + ' / ' + num(ex.sets) + ' 组');
+    syncCoachBar();
+    renderRirButtons();
+    renderSessionAdvice(ex);
     renderSessionWarmup(ex);
+    renderPlatePanel(ex);
     renderSwapPanel();
+    syncTempoMetronome();
 
     var rest = getEl('sessionRest');
     if (rest) rest.hidden = !s.resting;
@@ -1252,6 +1549,8 @@
     s.resting = true;
     s.restTotal = sec;
     s.restEnd = Date.now() + sec * 1000;
+    s.restSpoken5 = false;
+    stopTempo();
     ensureTicker();
   }
 
@@ -1262,7 +1561,7 @@
     var ex = s.exercises[s.exIdx];
     var inp = readSessionInputs(ex);
     if (!Array.isArray(s.logs[s.exIdx])) s.logs[s.exIdx] = [];
-    s.logs[s.exIdx].push({ weightKg: inp.weightKg, reps: inp.reps });
+    s.logs[s.exIdx].push({ weightKg: inp.weightKg, reps: inp.reps, rir: s.currentRir || 'good' });
 
     s.done[s.exIdx] = (s.done[s.exIdx] || 0) + 1;
     if (s.done[s.exIdx] < toNum(ex.sets, 1)) {
@@ -1276,6 +1575,7 @@
     if (swapPanel) swapPanel.hidden = true;
     loadExerciseDefaults(s.exIdx);
     renderSession();
+    speak('下一个动作：' + s.exercises[s.exIdx].name);
   }
 
   function sessionSkip() {
@@ -1296,6 +1596,7 @@
         : '';
     }
     if (rInput && rec.reps > 0) rInput.value = String(rec.reps);
+    if (S.session && rec.rir) S.session.currentRir = rec.rir;
   }
 
   function sessionUndo() {
@@ -1346,6 +1647,7 @@
     // 训练时长（分钟）：开始训练时记录过 startedAt
     var durationMin = Math.max(1, Math.round((Date.now() - (s.startedAt || Date.now())) / 60000));
     S.session = null;
+    stopTempo();
     hideOverlay(getEl('sessionOverlay'));
     stopTickerIfIdle();
     releaseWakeLockIfIdle();
@@ -1394,6 +1696,7 @@
     var doneTotal = s.done.reduce(function (a, b) { return a + b; }, 0);
     if (!doneTotal) {
       S.session = null;
+      stopTempo();
       hideOverlay(getEl('sessionOverlay'));
       stopTickerIfIdle();
       releaseWakeLockIfIdle();
@@ -1526,10 +1829,16 @@
     var s = S.session;
     if (s && s.resting) {
       var rest = Math.ceil((s.restEnd - Date.now()) / 1000);
+      if (rest <= 5 && rest > 0 && !s.restSpoken5) {
+        s.restSpoken5 = true;
+        var nextEx = s.exercises[s.exIdx];
+        speak('还有 5 秒，准备下一组' + (nextEx ? '：' + nextEx.name : ''));
+      }
       if (rest <= 0) {
         s.resting = false;
         renderSession();
         beep();
+        speak('休息结束，开始下一组');
       } else {
         text(getEl('sessionRestTime'), fmtClock(rest));
       }
@@ -1550,6 +1859,26 @@
       var AC = root.AudioContext || root.webkitAudioContext;
       if (AC) S.audio = new AC();
     } catch (e) { S.audio = null; }
+  }
+
+  function beepTone(freq, dur) {
+    ensureAudio();
+    if (!S.audio) return;
+    try {
+      var ctx = S.audio;
+      var now = ctx.currentTime;
+      var osc = ctx.createOscillator();
+      var gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.value = freq || 660;
+      gain.gain.setValueAtTime(0.0001, now);
+      gain.gain.exponentialRampToValueAtTime(0.14, now + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + (dur || 0.08));
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now);
+      osc.stop(now + (dur || 0.09));
+    } catch (e) { /* 静音失败 */ }
   }
 
   function beep() {
@@ -1765,6 +2094,127 @@
     if (tc && FP.state) tc.innerHTML = renderTrainingHtml(program());
   }
 
+  function toggleInjuryZone(zone) {
+    var c = coreRef();
+    if (!zone || !c.INJURY_ZONES || !c.INJURY_ZONES[zone]) return;
+    var st = state();
+    if (!Array.isArray(st.injuries)) st.injuries = [];
+    var idx = st.injuries.indexOf(zone);
+    if (idx !== -1) st.injuries.splice(idx, 1);
+    else st.injuries.push(zone);
+    save();
+    renderAll();
+  }
+
+  function swapSlotForInjury(slot) {
+    var found = findExercise(slot);
+    if (!found) return false;
+    var st = state();
+    var c = coreRef();
+    var active = Array.isArray(st.injuries) ? st.injuries : [];
+    var all = [];
+    try { all = (FP.exerciseList && FP.exerciseList()) || []; } catch (e) { all = []; }
+    var equip = (st.profile && st.profile.equipment) || 'gym';
+    var exclude = (found.day.exercises || []).map(function (x) { return x && x.key; });
+    var safe = c.suggestInjurySafeSwap ? c.suggestInjurySafeSwap(found.ex, active, all, equip, exclude) : null;
+    if (!safe) return false;
+    if (!st.injuryBackup || typeof st.injuryBackup !== 'object') st.injuryBackup = {};
+    if (!st.overrides || typeof st.overrides !== 'object') st.overrides = {};
+    if (!Object.prototype.hasOwnProperty.call(st.injuryBackup, slot)) {
+      st.injuryBackup[slot] = st.overrides[slot] ? JSON.parse(JSON.stringify(st.overrides[slot])) : { __none: true };
+    }
+    st.overrides[slot] = {
+      key: safe.key,
+      name: safe.name,
+      muscle: safe.muscle,
+      sets: safe.sets,
+      reps: safe.reps,
+      rest: safe.rest,
+      tip: safe.tip
+    };
+    return safe.name;
+  }
+
+  function applySingleInjurySwap(slot) {
+    var res = swapSlotForInjury(slot);
+    if (!res) { toast('暂未找到更合适的安全替代动作', true); return; }
+    invalidate();
+    save();
+    renderAll();
+    toast('已安全替换为「' + res + '」');
+  }
+
+  function applyInjurySwaps() {
+    var prog = program() || [];
+    var st = state();
+    var c = coreRef();
+    var active = Array.isArray(st.injuries) ? st.injuries : [];
+    var count = 0;
+    prog.forEach(function (day) {
+      (day.exercises || []).forEach(function (ex) {
+        if (c.checkInjuryRisk && c.checkInjuryRisk(ex, active).risky) {
+          if (swapSlotForInjury(ex.slot)) count++;
+        }
+      });
+    });
+    if (!count) { toast('当前没有可一键替换的高风险动作'); return; }
+    invalidate();
+    save();
+    renderAll();
+    toast('已一键替换 ' + count + ' 个关节友好动作，随时可恢复原动作');
+  }
+
+  function clearInjuries() {
+    var st = state();
+    if (st.injuryBackup && typeof st.injuryBackup === 'object') {
+      if (!st.overrides || typeof st.overrides !== 'object') st.overrides = {};
+      Object.keys(st.injuryBackup).forEach(function (slot) {
+        var orig = st.injuryBackup[slot];
+        if (orig && orig.__none) delete st.overrides[slot];
+        else if (orig) st.overrides[slot] = orig;
+      });
+    }
+    st.injuries = [];
+    st.injuryBackup = {};
+    invalidate();
+    save();
+    renderAll();
+    toast('已解除伤病护盾并恢复原动作');
+  }
+
+  function startDeload() {
+    var st = state();
+    var c = coreRef();
+    var mode = (st.deload && st.deload.mode === 'weight') ? 'weight' : 'volume';
+    var until = c.isoDate && c.addDays && c.parseISO
+      ? c.isoDate(c.addDays(c.parseISO(todayISO()), 6))
+      : null;
+    st.deload = { active: true, until: until, mode: mode };
+    invalidate();
+    save();
+    renderAll();
+    toast('已开启 7 天减载周（至 ' + (until || '7 天后') + '）');
+  }
+
+  function setDeloadMode(mode) {
+    var st = state();
+    if (!st.deload || typeof st.deload !== 'object') st.deload = { active: true, until: null, mode: 'volume' };
+    st.deload.mode = mode === 'weight' ? 'weight' : 'volume';
+    invalidate();
+    save();
+    renderAll();
+    toast(st.deload.mode === 'weight' ? '已切换为降负重模式（70% 重量）' : '已切换为减组数模式（60% 组数）');
+  }
+
+  function stopDeload() {
+    var st = state();
+    st.deload = { active: false, until: null, mode: (st.deload && st.deload.mode) || 'volume' };
+    invalidate();
+    save();
+    renderAll();
+    toast('已提前结束减载周，恢复正常计划');
+  }
+
   function onClick(e) {
     var t = closest(e.target, '[data-act]');
     if (!t) return;
@@ -1774,6 +2224,13 @@
       case 'start': openSession(Number(t.getAttribute('data-day'))); break;
       case 'start-express': startExpress(Number(t.getAttribute('data-day'))); break;
       case 'muscle-info': selectMuscle(t.getAttribute('data-group')); break;
+      case 'toggle-injury': toggleInjuryZone(t.getAttribute('data-zone')); break;
+      case 'injury-swap': applySingleInjurySwap(t.getAttribute('data-slot')); break;
+      case 'apply-injury-swaps': applyInjurySwaps(); break;
+      case 'clear-injuries': clearInjuries(); break;
+      case 'deload-start': startDeload(); break;
+      case 'deload-mode': setDeloadMode(t.getAttribute('data-mode')); break;
+      case 'deload-stop': stopDeload(); break;
       case 'timer': openTimer(t.getAttribute('data-rest'), t.getAttribute('data-name')); break;
       case 'edit': openEdit(t.getAttribute('data-slot')); break;
       case 'del': deleteExercise(t.getAttribute('data-slot')); break;
@@ -1930,7 +2387,9 @@
       if (wInput) {
         wInput.addEventListener('input', function () {
           if (S.session && S.session.exercises[S.session.exIdx]) {
-            renderSessionWarmup(S.session.exercises[S.session.exIdx]);
+            var curEx = S.session.exercises[S.session.exIdx];
+            renderSessionWarmup(curEx);
+            renderPlatePanel(curEx);
           }
         });
       }
@@ -1942,11 +2401,99 @@
         var next = Math.max(0, (isFinite(cur) ? cur : 0) + (delta > 0 ? step : -step));
         wInput.value = next > 0 ? String(coreRef().round ? coreRef().round(next, 1) : next) : '';
         if (S.session && S.session.exercises[S.session.exIdx]) {
-          renderSessionWarmup(S.session.exercises[S.session.exIdx]);
+          var curEx = S.session.exercises[S.session.exIdx];
+          renderSessionWarmup(curEx);
+          renderPlatePanel(curEx);
         }
       }
       if (wMinus) wMinus.addEventListener('click', function () { stepSessionWeight(-1); });
       if (wPlus) wPlus.addEventListener('click', function () { stepSessionWeight(1); });
+
+      var rirRow = getEl('sessionRirRow');
+      if (rirRow) {
+        rirRow.addEventListener('click', function (e) {
+          var btn = closest(e.target, '.rir-btn');
+          if (!btn || !S.session) return;
+          S.session.currentRir = btn.getAttribute('data-rir') || 'good';
+          renderRirButtons();
+        });
+      }
+
+      var applyAdvBtn = getEl('sessionApplyAdviceBtn');
+      if (applyAdvBtn) {
+        applyAdvBtn.addEventListener('click', function () {
+          if (!S.session || !S.session.currentAdvice) return;
+          var adv = S.session.currentAdvice;
+          var unit = (FP.util && FP.util.weightUnit) ? FP.util.weightUnit() : 'kg';
+          if (wInput && adv.suggestedWeightKg > 0) {
+            wInput.value = String(FP.util && FP.util.unitWeightValue ? FP.util.unitWeightValue(adv.suggestedWeightKg) : adv.suggestedWeightKg);
+          }
+          var rInput = getEl('sessionRepsInput');
+          if (rInput && adv.suggestedReps > 0) rInput.value = String(adv.suggestedReps);
+          var curEx = S.session.exercises[S.session.exIdx];
+          if (curEx) {
+            renderSessionWarmup(curEx);
+            renderPlatePanel(curEx);
+          }
+          toast('已采纳建议：' + (adv.suggestedWeightKg > 0 ? (unit === 'jin' ? coreRef().kgToJin(adv.suggestedWeightKg) + ' 斤' : adv.suggestedWeightKg + ' kg') + ' × ' : '') + adv.suggestedReps + ' 次');
+        });
+      }
+
+      var voiceBtn = getEl('sessionVoiceBtn');
+      if (voiceBtn) {
+        voiceBtn.addEventListener('click', function () {
+          var st = state();
+          if (!st.settings) st.settings = {};
+          st.settings.voiceCoach = !st.settings.voiceCoach;
+          save();
+          syncCoachBar();
+          if (st.settings.voiceCoach) speak('语音私教已开启');
+          toast(st.settings.voiceCoach ? '已开启语音私教' : '已关闭语音私教');
+        });
+      }
+
+      var tempoBtn = getEl('sessionTempoBtn');
+      if (tempoBtn) {
+        tempoBtn.addEventListener('click', function () {
+          var st = state();
+          if (!st.settings) st.settings = {};
+          var order = ['off', '3-1-1', '2-1-2'];
+          var idx = order.indexOf(st.settings.tempoMode || 'off');
+          st.settings.tempoMode = order[(idx + 1) % order.length];
+          save();
+          syncCoachBar();
+          stopTempo();
+          syncTempoMetronome();
+          var preset = (coreRef().TEMPO_PRESETS || {})[st.settings.tempoMode];
+          toast('节拍器：' + (preset ? preset.label : st.settings.tempoMode));
+        });
+      }
+
+      var plateBtn = getEl('sessionPlateBtn');
+      if (plateBtn) {
+        plateBtn.addEventListener('click', function () {
+          S.plateOpen = !S.plateOpen;
+          syncCoachBar();
+          if (S.session && S.session.exercises[S.session.exIdx]) {
+            renderPlatePanel(S.session.exercises[S.session.exIdx]);
+          }
+        });
+      }
+
+      var platePanel = getEl('sessionPlatePanel');
+      if (platePanel) {
+        platePanel.addEventListener('click', function (e) {
+          var b = closest(e.target, '[data-bar-kg]');
+          if (!b) return;
+          var st = state();
+          if (!st.settings) st.settings = {};
+          st.settings.barWeightKg = Math.max(5, Math.round(toNum(b.getAttribute('data-bar-kg'), 20)));
+          save();
+          if (S.session && S.session.exercises[S.session.exIdx]) {
+            renderPlatePanel(S.session.exercises[S.session.exIdx]);
+          }
+        });
+      }
     }
 
     // 组间计时器

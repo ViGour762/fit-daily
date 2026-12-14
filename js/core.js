@@ -172,13 +172,18 @@
    * 计算完整营养方案。
    * @param {object} profile 用户档案
    * @param {number} [adjustPct] 热量调整百分比（减脂为缺口、增肌为盈余），不传则用目标默认值
+   * @param {object} [opts] 可选项（如 overrideTdee 自适应真实代谢覆盖值）
    */
-  function calcNutrition(profile, adjustPct) {
+  function calcNutrition(profile, adjustPct, opts) {
     var p = normalizeProfile(profile);
     var goal = GOALS[p.goal];
     var bmrInfo = calcBmr(p);
     // 全部用未取整的 BMR/TDEE 计算，最后再取整，避免多次取整累积误差（与上游结果一致）
-    var rawTdee = bmrInfo.raw * ACTIVITY[p.activity].factor;
+    var formulaRawTdee = bmrInfo.raw * ACTIVITY[p.activity].factor;
+    var formulaTdee = round(formulaRawTdee, 0);
+    var overrideVal = opts && toNum(opts.overrideTdee, NaN);
+    var useOverride = isFinite(overrideVal) && overrideVal > 0;
+    var rawTdee = useOverride ? Math.max(bmrInfo.value, overrideVal) : formulaRawTdee;
     var tdee = round(rawTdee, 0);
 
     var adjust = isFinite(toNum(adjustPct, NaN))
@@ -210,6 +215,8 @@
       bmrFormula: bmrInfo.formula,
       lbm: bmrInfo.lbm || null,
       tdee: tdee,
+      formulaTdee: formulaTdee,
+      adaptiveTdeeUsed: useOverride,
       target: target,
       adjust: adjust,
       delta: target - tdee,
@@ -1304,9 +1311,24 @@
       lines.push('【今日动态目标】' + tn.target + ' kcal（蛋白 ' + tn.protein + 'g / 碳水 ' + tn.carbs +
         'g / 脂肪 ' + tn.fat + 'g），原因：' + (tn.badges || []).join('、') + '。');
     }
+    if (Array.isArray(st.injuries) && st.injuries.length) {
+      var injLabels = st.injuries.map(function (k) {
+        return (INJURY_ZONES[k] && INJURY_ZONES[k].label) || k;
+      });
+      lines.push('【伤病避雷】当前不适部位：' + injLabels.join('、') + '（已优先避开高负荷动作）。');
+    }
+    if (st.deload && st.deload.active) {
+      lines.push('【减载周】当前处于减载模式（' + (st.deload.mode === 'weight' ? '降重 70%' : '减组数 60%') +
+        (st.deload.until ? '，至 ' + st.deload.until : '') + '）。');
+    }
+    if (st.adaptiveTdee && toNum(st.adaptiveTdee.appliedKcal, 0) > 0) {
+      lines.push('【自适应 TDEE】已启用体重趋势校准 TDEE：' + st.adaptiveTdee.appliedKcal + ' kcal。');
+    }
     if (Array.isArray(program) && program.length) {
       var progSummary = program.map(function (d, idx) {
-        var names = (d.exercises || []).map(function (ex) { return ex.name + '(' + ex.sets + 'x' + ex.reps + ')'; }).join('、');
+        var names = (d.exercises || []).map(function (ex) {
+          return (ex.slot ? '[' + ex.slot + ']' : '') + ex.name + '(' + ex.sets + 'x' + ex.reps + ')';
+        }).join('、');
         return 'Day' + (idx + 1) + ' ' + d.title + '：' + names;
       }).join('；');
       lines.push('【当前训练计划】' + progSummary);
@@ -1324,7 +1346,822 @@
       lines.push('【近期体重】' + sortedW.map(function (w) { return w.date + ':' + w.kg + 'kg'; }).join('、') +
         (st.targetWeight ? ('（目标 ' + st.targetWeight + 'kg）') : ''));
     }
+    lines.push('【可执行卡片规范】当需要直接帮用户调整计划、记入聚餐/体重/伤病/减载时，可在回复末尾附带一个 ```fitdaily-action 代码块（JSON 对象或数组），支持的 type：' +
+      '1) swap_exercise {"type":"swap_exercise","slot":"0-0","name":"新动作名","sets":3,"reps":"8-12","rest":90,"muscle":"肌群","tip":"要点"}；' +
+      '2) add_calorie_bank {"type":"add_calorie_bank","entryType":"overeat|save","kcal":500,"note":"原因"}；' +
+      '3) toggle_carb_cycle {"type":"toggle_carb_cycle","enabled":true,"highPct":12}；' +
+      '4) set_deload {"type":"set_deload","active":true,"mode":"volume|weight","days":7}；' +
+      '5) set_injuries {"type":"set_injuries","zones":["shoulder"]}；' +
+      '6) log_weight {"type":"log_weight","kg":68.5,"bodyFat":18.5,"date":"YYYY-MM-DD"}。仅在确实建议改动数据时输出。');
     return lines.join('\n');
+  }
+
+  /* ------------------------------------------------------------------ *
+   * v1.5 创新引擎：RIR 渐进 / 伤病护盾 / 节拍器 / 杠铃配重 / 减载 / 自适应 TDEE / 凑单 / AI 行动卡
+   * ------------------------------------------------------------------ */
+
+  var LOWER_COMPOUND_KEYS = {
+    squat: 1, deadlift: 1, rdl: 1, legPress: 1, hipThrust: 1, lunge: 1, splitSquat: 1
+  };
+
+  /** 解析次数区间文本，如 "8-12" / "10" / "30-45秒" */
+  function parseRepsRange(repsStr) {
+    var s = String(repsStr || '');
+    var isTime = /秒|s\b|分|min/i.test(s);
+    var m = /(\d+)\s*[-–~]\s*(\d+)/.exec(s);
+    if (m) {
+      var a = toNum(m[1], 8);
+      var b = toNum(m[2], 12);
+      return { min: Math.min(a, b), max: Math.max(a, b), isTime: isTime };
+    }
+    var single = /(\d+)/.exec(s);
+    if (single) {
+      var n = toNum(single[1], 10);
+      return { min: n, max: n, isTime: isTime };
+    }
+    return { min: 8, max: 12, isTime: isTime };
+  }
+
+  /** #1 自动渐进超负荷（结合上次实际重量、次数与 RIR 体感） */
+  function calcProgressionAdvice(sessions, ex, weightUnit, deloadOpts) {
+    ex = ex || {};
+    var range = parseRepsRange(ex.reps);
+    var list = Array.isArray(sessions) ? sessions : [];
+    var key = ex.key || '';
+    var name = ex.name || '';
+    var lastRecs = null;
+
+    for (var i = list.length - 1; i >= 0; i--) {
+      var s = list[i];
+      if (!s || !Array.isArray(s.sets)) continue;
+      for (var j = 0; j < s.sets.length; j++) {
+        var item = s.sets[j];
+        if (!item) continue;
+        var match = (key && item.key === key) || (name && item.name === name);
+        if (!match) continue;
+        if (Array.isArray(item.records) && item.records.length) {
+          lastRecs = item.records;
+          break;
+        }
+      }
+      if (lastRecs) break;
+    }
+
+    if (!lastRecs || !lastRecs.length) return null;
+
+    var maxW = 0;
+    var repsSum = 0;
+    var easyCount = 0;
+    var failCount = 0;
+    var allHitTop = true;
+
+    lastRecs.forEach(function (r) {
+      var w = Math.max(0, toNum(r && r.weightKg, 0));
+      var rp = Math.max(0, Math.round(toNum(r && r.reps, 0)));
+      if (w > maxW) maxW = w;
+      repsSum += rp;
+      if (rp < range.max) allHitTop = false;
+      if (r && r.rir === 'easy') easyCount++;
+      if (r && r.rir === 'fail') failCount++;
+    });
+
+    var lastWeightKg = round(maxW, 1);
+    var avgReps = round(repsSum / lastRecs.length, 1);
+
+    function fmtW(kg) {
+      if (kg <= 0) return '自重';
+      return weightUnit === 'jin' ? (round(kg * 2, 1) + ' 斤') : (round(kg, 1) + ' kg');
+    }
+
+    if (deloadOpts && deloadOpts.active && deloadOpts.mode === 'weight' && lastWeightKg > 0) {
+      var deloadW = round(Math.max(5, roundTo(lastWeightKg * 0.7, 2.5)), 1);
+      return {
+        action: 'deload',
+        lastWeightKg: lastWeightKg,
+        suggestedWeightKg: deloadW,
+        suggestedReps: range.min,
+        displayWeight: fmtW(deloadW),
+        badge: '减载周 70% 重量',
+        reason: '当前处于降重减载期，按上次 ' + fmtW(lastWeightKg) + ' 的 70% 轻松完成 ' + range.min + ' 次。'
+      };
+    }
+
+    if (lastWeightKg <= 0) {
+      if (failCount >= 1) {
+        return {
+          action: 'hold',
+          lastWeightKg: 0,
+          suggestedWeightKg: 0,
+          suggestedReps: Math.max(range.min, Math.round(avgReps)),
+          displayWeight: '自重',
+          badge: '维持巩固',
+          reason: '上次已有力竭组，本次先保质完成目标次数。'
+        };
+      }
+      var nextSelfReps = (easyCount >= Math.ceil(lastRecs.length / 2) || allHitTop)
+        ? Math.round(avgReps) + (range.isTime ? 5 : 2)
+        : Math.min(range.max + 2, Math.round(avgReps) + 1);
+      return {
+        action: 'add_reps',
+        lastWeightKg: 0,
+        suggestedWeightKg: 0,
+        suggestedReps: nextSelfReps,
+        displayWeight: '自重',
+        badge: '冲刺 ' + nextSelfReps + (range.isTime ? ' 秒' : ' 次'),
+        reason: '上次自重完成良好，本次尝试提升至 ' + nextSelfReps + (range.isTime ? ' 秒' : ' 次') + '。'
+      };
+    }
+
+    var stepKg = LOWER_COMPOUND_KEYS[key]
+      ? ((lastWeightKg >= 80 && easyCount === lastRecs.length) ? 5 : 2.5)
+      : (lastWeightKg < 20 ? 1.25 : 2.5);
+
+    if (failCount >= 2 || (failCount >= 1 && avgReps < range.min)) {
+      return {
+        action: 'hold',
+        lastWeightKg: lastWeightKg,
+        suggestedWeightKg: lastWeightKg,
+        suggestedReps: Math.max(range.min, Math.round(avgReps)),
+        displayWeight: fmtW(lastWeightKg),
+        badge: '巩固 ' + fmtW(lastWeightKg),
+        reason: '上次训练接近力竭，本次保持 ' + fmtW(lastWeightKg) + ' 优先把动作做稳。'
+      };
+    }
+
+    if ((easyCount >= Math.ceil(lastRecs.length / 2) && avgReps >= range.min) || (allHitTop && failCount === 0)) {
+      var nextKg = round(lastWeightKg + stepKg, 1);
+      var deltaStr = weightUnit === 'jin' ? (round(stepKg * 2, 1) + ' 斤') : (stepKg + ' kg');
+      return {
+        action: 'increase',
+        lastWeightKg: lastWeightKg,
+        suggestedWeightKg: nextKg,
+        suggestedReps: range.min,
+        displayWeight: fmtW(nextKg),
+        badge: '建议加重 +' + deltaStr,
+        reason: '上次 ' + fmtW(lastWeightKg) + ' 体感轻松或已达次数上限，今日可加到 ' + fmtW(nextKg) + ' × ' + range.min + ' 次。'
+      };
+    }
+
+    var nextReps = Math.min(range.max, Math.max(range.min, Math.round(avgReps) + 1));
+    return {
+      action: 'add_reps',
+      lastWeightKg: lastWeightKg,
+      suggestedWeightKg: lastWeightKg,
+      suggestedReps: nextReps,
+      displayWeight: fmtW(lastWeightKg),
+      badge: '冲刺 ' + nextReps + ' 次',
+      reason: '保持 ' + fmtW(lastWeightKg) + '，尝试每组推高到 ' + nextReps + ' 次。'
+    };
+  }
+
+  /** #2 伤病避雷护盾字典（全部映射 data.js 真实 key） */
+  var INJURY_ZONES = {
+    shoulder: {
+      key: 'shoulder',
+      label: '肩部不适',
+      hint: '避开过头推举、大角度上斜推与双杠深降',
+      riskKeys: ['bench', 'inclinePress', 'inclinePress-2', 'ohp', 'ohp-2', 'standingOhp', 'dip', 'frontRaise', 'frontRaise-2', 'fly', 'benchDip', 'pushup-5'],
+      safeSwaps: {
+        chest: ['machinePress', 'pushup', 'pushup-3'],
+        shoulders: ['facePull', 'reverseFly', 'lateralRaise', 'lateralRaise-2'],
+        triceps: ['pushdown']
+      }
+    },
+    lowerBack: {
+      key: 'lowerBack',
+      label: '下背/腰部',
+      hint: '避开重脊柱轴向负重与俯身屈髋拉',
+      riskKeys: ['squat', 'deadlift', 'rdl', 'row', 'tBarRow', 'standingOhp', 'superman', 'reverseFly-2'],
+      safeSwaps: {
+        quads: ['legPress', 'splitSquat', 'wallSit', 'lunge-2'],
+        glutes_hams: ['legCurl', 'hipThrust', 'hipThrust-2', 'abduction'],
+        back: ['seatedRow', 'latPulldown', 'pullup', 'row-2', 'row-3'],
+        shoulders: ['ohp', 'lateralRaise', 'ohp-2']
+      }
+    },
+    knee: {
+      key: 'knee',
+      label: '膝关节不适',
+      hint: '减少深蹲/箭步蹲膝主导屈曲，改用臀后链与等长静蹲',
+      riskKeys: ['squat', 'squat-2', 'squat-3', 'lunge', 'lunge-2', 'splitSquat', 'splitSquat-2', 'legPress'],
+      safeSwaps: {
+        quads: ['wallSit', 'hipThrust', 'hipThrust-2'],
+        glutes_hams: ['hipThrust', 'hipThrust-2', 'rdl', 'legCurl', 'abduction']
+      }
+    },
+    wrist: {
+      key: 'wrist',
+      label: '手腕不适',
+      hint: '避开撑地掌根折腕、杠铃卧推与直杆弯举',
+      riskKeys: ['pushup', 'pushup-2', 'pushup-4', 'pushup-5', 'pushup-6', 'plank', 'sidePlank', 'benchDip', 'curl', 'lyingExt', 'bench'],
+      safeSwaps: {
+        chest: ['machinePress', 'fly', 'pushup-3'],
+        core: ['crunch', 'deadBug', 'legRaise'],
+        biceps: ['hammerCurl', 'preacherCurl', 'hammerCurl-2'],
+        triceps: ['pushdown']
+      }
+    },
+    elbow: {
+      key: 'elbow',
+      label: '肘部不适',
+      hint: '避开大角度肘屈伸过载（仰卧臂屈伸、双杠与直杆弯举）',
+      riskKeys: ['lyingExt', 'benchDip', 'dip', 'pushup-6', 'curl', 'preacherCurl', 'pullup'],
+      safeSwaps: {
+        triceps: ['pushdown', 'machinePress'],
+        biceps: ['hammerCurl', 'hammerCurl-2'],
+        back: ['latPulldown', 'seatedRow', 'straightPulldown', 'row-2']
+      }
+    }
+  };
+
+  function checkInjuryRisk(ex, activeZones) {
+    var zones = Array.isArray(activeZones) ? activeZones : [];
+    if (!ex || !ex.key || !zones.length) return { risky: false, zones: [], reason: '' };
+    var hits = [];
+    zones.forEach(function (zk) {
+      var z = INJURY_ZONES[zk];
+      if (z && z.riskKeys.indexOf(ex.key) !== -1) {
+        hits.push({ key: z.key, label: z.label });
+      }
+    });
+    return {
+      risky: hits.length > 0,
+      zones: hits,
+      reason: hits.length ? ('涉及' + hits.map(function (h) { return h.label; }).join('、') + '高负荷风险') : ''
+    };
+  }
+
+  function suggestInjurySafeSwap(ex, activeZones, allExercises, preferredEquip, excludeKeys) {
+    if (!ex) return null;
+    var zones = Array.isArray(activeZones) ? activeZones : [];
+    var list = Array.isArray(allExercises) ? allExercises : [];
+    var map = {};
+    list.forEach(function (item) { if (item && item.key) map[item.key] = item; });
+    var exSet = {};
+    (excludeKeys || []).forEach(function (k) { if (k) exSet[k] = true; });
+
+    function toSwapResult(cand) {
+      var img = cand.img !== undefined ? cand.img : ('img/' + (cand.imageKey || cand.key) + '.webp');
+      return {
+        key: cand.key,
+        name: cand.name || '安全替代',
+        muscle: cand.muscle || ex.muscle || '',
+        group: cand.group || ex.group || '',
+        sets: toNum(ex.sets, toNum(cand.sets, 3)),
+        reps: cand.reps || ex.reps || '8-12',
+        rest: toNum(cand.rest, toNum(ex.rest, 90)),
+        tip: cand.tip || '',
+        mistake: cand.mistake || '',
+        fix: cand.fix || '',
+        img: img,
+        demo: img ? 'https://lihua2779.github.io/fit-plan/' + img : ''
+      };
+    }
+
+    var preferredKeys = [];
+    zones.forEach(function (zk) {
+      var z = INJURY_ZONES[zk];
+      if (z && z.safeSwaps && ex.group && Array.isArray(z.safeSwaps[ex.group])) {
+        z.safeSwaps[ex.group].forEach(function (k) {
+          if (preferredKeys.indexOf(k) === -1) preferredKeys.push(k);
+        });
+      }
+    });
+
+    for (var pass = 0; pass < 2; pass++) {
+      for (var i = 0; i < preferredKeys.length; i++) {
+        var cand = map[preferredKeys[i]];
+        if (!cand || cand.key === ex.key) continue;
+        if (pass === 0 && exSet[cand.key]) continue;
+        if (pass === 0 && preferredEquip && Array.isArray(cand.equipment) && cand.equipment.indexOf(preferredEquip) === -1) continue;
+        if (!checkInjuryRisk(cand, zones).risky) return toSwapResult(cand);
+      }
+    }
+
+    var fallback = suggestSwaps(ex, list, preferredEquip, excludeKeys);
+    for (var f = 0; f < fallback.length; f++) {
+      if (!checkInjuryRisk(fallback[f], zones).risky) return fallback[f];
+    }
+    var nonRiskAny = list.filter(function (item) {
+      return item && item.key !== ex.key && item.group === ex.group && !checkInjuryRisk(item, zones).risky;
+    });
+    return nonRiskAny.length ? toSwapResult(nonRiskAny[0]) : null;
+  }
+
+  /** #3 离心节拍器预设 */
+  var TEMPO_PRESETS = {
+    off: { key: 'off', label: '关闭', phases: [] },
+    '3-1-1': {
+      key: '3-1-1',
+      label: '3-1-1 增肌控速',
+      phases: [
+        { name: '离心下放', sec: 3, freq: 440 },
+        { name: '底端停顿', sec: 1, freq: 587 },
+        { name: '向心发力', sec: 1, freq: 784 }
+      ]
+    },
+    '2-1-2': {
+      key: '2-1-2',
+      label: '2-1-2 稳定控制',
+      phases: [
+        { name: '离心下放', sec: 2, freq: 440 },
+        { name: '底端停顿', sec: 1, freq: 587 },
+        { name: '向心发力', sec: 2, freq: 784 }
+      ]
+    }
+  };
+
+  /** #4 杠铃挂片计算器（默认 20kg 标准杆，输出单边配重方案） */
+  function calcBarbellPlates(targetKg, barKg, availablePlates) {
+    var bar = Math.max(0, toNum(barKg, 20));
+    var target = Math.max(0, toNum(targetKg, 0));
+    var plates = Array.isArray(availablePlates) && availablePlates.length
+      ? availablePlates.slice().sort(function (a, b) { return b - a; })
+      : [25, 20, 15, 10, 5, 2.5, 1.25];
+
+    if (target <= bar) {
+      return {
+        barKg: bar,
+        targetKg: round(target, 2),
+        perSideTargetKg: 0,
+        perSideKg: 0,
+        plates: [],
+        flatPlates: [],
+        achievedKg: round(bar, 2),
+        remainderKg: 0,
+        emptyBar: true
+      };
+    }
+
+    var perSideTarget = (target - bar) / 2;
+    var rem = perSideTarget;
+    var packed = [];
+    var flat = [];
+    var packedPerSide = 0;
+
+    plates.forEach(function (w) {
+      if (w <= 0) return;
+      var cnt = Math.floor((rem + 1e-6) / w);
+      if (cnt > 0) {
+        packed.push({ kg: w, count: cnt });
+        for (var c = 0; c < cnt; c++) flat.push(w);
+        packedPerSide += w * cnt;
+        rem -= w * cnt;
+      }
+    });
+
+    var achievedKg = round(bar + packedPerSide * 2, 2);
+    return {
+      barKg: bar,
+      targetKg: round(target, 2),
+      perSideTargetKg: round(perSideTarget, 2),
+      perSideKg: round(packedPerSide, 2),
+      plates: packed,
+      flatPlates: flat,
+      achievedKg: achievedKg,
+      remainderKg: round(Math.max(0, target - achievedKg), 2),
+      emptyBar: flat.length === 0
+    };
+  }
+
+  /** #5 周期化减载周（Deload）状态与疲劳检测 */
+  function evalDeloadStatus(sessions, deloadState, todayIso) {
+    var today = todayIso || todayISO();
+    var dState = deloadState && typeof deloadState === 'object' ? deloadState : { active: false, until: null, mode: 'volume' };
+    var active = !!(dState.active && (!dState.until || today <= dState.until));
+    var mode = dState.mode === 'weight' ? 'weight' : 'volume';
+    var daysLeft = 0;
+    if (active && dState.until) {
+      var tDate = parseISO(today);
+      var uDate = parseISO(dState.until);
+      if (tDate && uDate) daysLeft = Math.max(0, Math.round((uDate.getTime() - tDate.getTime()) / 86400000) + 1);
+    }
+
+    var list = Array.isArray(sessions) ? sessions : [];
+    var todayDate = parseISO(today) || new Date();
+    var cut28 = isoDate(addDays(todayDate, -28));
+    var cut14 = isoDate(addDays(todayDate, -14));
+
+    var weekCounts = {};
+    var recentSessions28d = 0;
+    var recentFailSets = 0;
+
+    list.forEach(function (s) {
+      if (!s || !s.date) return;
+      var d = parseISO(s.date);
+      if (!d) return;
+      var wk = isoDate(startOfWeek(d));
+      weekCounts[wk] = (weekCounts[wk] || 0) + 1;
+      if (s.date >= cut28 && s.date <= today) recentSessions28d++;
+      if (s.date >= cut14 && s.date <= today && Array.isArray(s.sets)) {
+        s.sets.forEach(function (ex) {
+          (ex && Array.isArray(ex.records) ? ex.records : []).forEach(function (r) {
+            if (r && r.rir === 'fail') recentFailSets++;
+          });
+        });
+      }
+    });
+
+    var consecutiveWeeks = 0;
+    var curWeekStart = startOfWeek(todayDate);
+    // 本周若还没练够 2 次，可从上周开始向前回溯连续周数
+    var startOffset = (weekCounts[isoDate(curWeekStart)] || 0) >= 2 ? 0 : 1;
+    for (var w = startOffset; w < 12; w++) {
+      var key = isoDate(addDays(curWeekStart, -w * 7));
+      if ((weekCounts[key] || 0) >= 2) consecutiveWeeks++;
+      else break;
+    }
+
+    var reasons = [];
+    if (consecutiveWeeks >= 4) reasons.push('已连续高频率训练 ' + consecutiveWeeks + ' 周');
+    if (recentFailSets >= 4) reasons.push('近 14 天内累计 ' + recentFailSets + ' 组力竭');
+    if (recentSessions28d >= 14) reasons.push('近 28 天已完成 ' + recentSessions28d + ' 次训练');
+
+    var recommendDeload = !active && reasons.length > 0;
+    return {
+      active: active,
+      mode: mode,
+      until: dState.until || null,
+      daysLeft: daysLeft,
+      consecutiveWeeks: consecutiveWeeks,
+      recentFailSets: recentFailSets,
+      recentSessions28d: recentSessions28d,
+      recommendDeload: recommendDeload,
+      reason: reasons.length ? (reasons.join('，') + '，建议安排 7 天减载恢复以防平台或过度疲劳。') : ''
+    };
+  }
+
+  /** #6 体重 7 日移动平均线 */
+  function calcWeightMovingAvg(weights, windowDays) {
+    var win = Math.max(2, Math.round(toNum(windowDays, 7)));
+    var list = (Array.isArray(weights) ? weights : []).filter(function (w) {
+      return w && parseISO(w.date) && isFinite(toNum(w.kg, NaN));
+    }).slice().sort(function (a, b) {
+      return a.date < b.date ? -1 : a.date > b.date ? 1 : 0;
+    });
+    if (!list.length) return [];
+
+    return list.map(function (item) {
+      var curD = parseISO(item.date);
+      var cutD = addDays(curD, -(win - 1));
+      var sum = 0;
+      var cnt = 0;
+      list.forEach(function (other) {
+        var od = parseISO(other.date);
+        if (od >= cutD && od <= curD) {
+          sum += toNum(other.kg, 0);
+          cnt++;
+        }
+      });
+      return {
+        date: item.date,
+        kg: round(toNum(item.kg, 0), 1),
+        avgKg: round(sum / (cnt || 1), 2)
+      };
+    });
+  }
+
+  /** #6 自适应真实 TDEE 反推引擎（基于体重变化趋势与热量平衡公式） */
+  function calcAdaptiveTdee(weights, basePlan, opts) {
+    if (!basePlan) return { ready: false, reason: '请先生成营养计划。' };
+    var formulaTdee = toNum(basePlan.formulaTdee || basePlan.tdee, 0);
+    var sorted = (Array.isArray(weights) ? weights : []).filter(function (w) {
+      return w && parseISO(w.date) && isFinite(toNum(w.kg, NaN));
+    }).slice().sort(function (a, b) {
+      return a.date < b.date ? -1 : a.date > b.date ? 1 : 0;
+    });
+
+    if (sorted.length < 4) {
+      return {
+        ready: false,
+        count: sorted.length,
+        spanDays: 0,
+        formulaTdee: formulaTdee,
+        reason: '还需更多称重记录：至少需要 4 条、跨度 ≥ 14 天的体重数据（当前 ' + sorted.length + ' 条）。'
+      };
+    }
+
+    var latestDate = parseISO(sorted[sorted.length - 1].date);
+    var cutDate = addDays(latestDate, -42);
+    var recent = sorted.filter(function (w) { return parseISO(w.date) >= cutDate; });
+    if (recent.length < 4) recent = sorted.slice(-14);
+
+    var firstDate = parseISO(recent[0].date);
+    var lastDate = parseISO(recent[recent.length - 1].date);
+    var totalSpanDays = Math.round((lastDate.getTime() - firstDate.getTime()) / 86400000);
+    if (totalSpanDays < 14) {
+      return {
+        ready: false,
+        count: recent.length,
+        spanDays: totalSpanDays,
+        formulaTdee: formulaTdee,
+        reason: '最近体重记录跨度为 ' + totalSpanDays + ' 天，跨度达到 14 天后即可解锁真实 TDEE 反推。'
+      };
+    }
+
+    var sliceSize = Math.max(2, Math.floor(recent.length / 3));
+    var early = recent.slice(0, sliceSize);
+    var late = recent.slice(recent.length - sliceSize);
+
+    function meanKg(arr) {
+      var s = 0;
+      arr.forEach(function (x) { s += toNum(x.kg, 0); });
+      return s / arr.length;
+    }
+    function midMs(arr) {
+      var s = 0;
+      arr.forEach(function (x) { s += parseISO(x.date).getTime(); });
+      return s / arr.length;
+    }
+
+    var earlyKg = meanKg(early);
+    var lateKg = meanKg(late);
+    var midSpanDays = Math.max(7, (midMs(late) - midMs(early)) / 86400000);
+    var dailyDeltaKg = (lateKg - earlyKg) / midSpanDays;
+    var weeklyChangeKg = round(dailyDeltaKg * 7, 2);
+
+    var bankAvgAdjust = 0;
+    var bankEntries = opts && opts.calorieBank && Array.isArray(opts.calorieBank.entries)
+      ? opts.calorieBank.entries : [];
+    var minIso = recent[0].date;
+    var maxIso = recent[recent.length - 1].date;
+    if (bankEntries.length) {
+      var sumAdj = 0;
+      bankEntries.forEach(function (e) {
+        if (e && e.date >= minIso && e.date <= maxIso && (e.type === 'overeat' || e.type === 'spend' || e.type === 'save')) {
+          sumAdj += toNum(e.deltaKcal, 0);
+        }
+      });
+      bankAvgAdjust = sumAdj / Math.max(14, totalSpanDays);
+    }
+
+    var avgIntake = toNum(basePlan.target, formulaTdee) + bankAvgAdjust;
+    var rawEst = avgIntake - dailyDeltaKg * 7700;
+    var minBound = Math.max(basePlan.bmr || 1000, formulaTdee - 700);
+    var maxBound = formulaTdee + 700;
+    var estimatedTdee = round(clamp(rawEst, minBound, maxBound), 0);
+    var diffKcal = estimatedTdee - formulaTdee;
+
+    var calibratedPlan = calcNutrition(basePlan.profile, basePlan.adjust, { overrideTdee: estimatedTdee });
+    var confidence = recent.length >= 10 && totalSpanDays >= 21 ? 'high' : (recent.length >= 6 ? 'medium' : 'low');
+
+    return {
+      ready: true,
+      count: recent.length,
+      spanDays: totalSpanDays,
+      earlyAvgKg: round(earlyKg, 1),
+      lateAvgKg: round(lateKg, 1),
+      weeklyChangeKg: weeklyChangeKg,
+      formulaTdee: formulaTdee,
+      estimatedTdee: estimatedTdee,
+      diffKcal: diffKcal,
+      suggestedTarget: calibratedPlan.target,
+      confidence: confidence,
+      confidenceLabel: confidence === 'high' ? '高置信度' : (confidence === 'medium' ? '中置信度' : '初步估算')
+    };
+  }
+
+  /** #7 残余营养素凑单器（1–2 种食材组合逼近今日宏量缺口） */
+  function solveMacroPuzzle(gap, foods) {
+    gap = gap || {};
+    var needP = Math.max(0, toNum(gap.protein, 0));
+    var needC = Math.max(0, toNum(gap.carbs, 0));
+    var needF = Math.max(0, toNum(gap.fat, 0));
+    var maxKcal = Math.max(0, toNum(gap.maxKcal, 0));
+    if (!needP && !needC && !needF && !maxKcal) return [];
+    if (!maxKcal) maxKcal = needP * 4 + needC * 4 + needF * 9 + 80;
+
+    var list = Array.isArray(foods) ? foods : [];
+    var units = [];
+    list.forEach(function (food) {
+      if (!food || !isFinite(toNum(food.kcal, NaN)) || toNum(food.kcal, 0) <= 0) return;
+      var p = Math.max(0, toNum(food.protein, 0));
+      var c = Math.max(0, toNum(food.carbs, 0));
+      var f = Math.max(0, toNum(food.fat, 0));
+      var k = Math.max(1, toNum(food.kcal, 0));
+      var grams = toNum(food.grams, NaN);
+      var stepGrams = null;
+      var factor = 1;
+      var unitLabel = food.portion || '1 份';
+
+      if (isFinite(grams) && grams > 0) {
+        if (grams === 250) { stepGrams = 125; factor = 0.5; unitLabel = '125ml'; }
+        else if (grams === 30) { stepGrams = 30; factor = 1; unitLabel = '30g(1勺)'; }
+        else { stepGrams = 50; factor = 50 / grams; unitLabel = '50g'; }
+      }
+
+      var sp = p * factor;
+      var sc = c * factor;
+      var sf = f * factor;
+      var sk = k * factor;
+      if (sk > maxKcal * 1.15) return;
+
+      var relevance = (needP > 0 ? sp / Math.max(10, needP) * 2 : 0) +
+        (needC > 0 ? sc / Math.max(15, needC) : 0) +
+        (needF > 0 ? sf / Math.max(8, needF) : 0) +
+        (food.custom ? 0.5 : 0);
+
+      units.push({
+        id: food.id || food.name,
+        name: food.name,
+        stepGrams: stepGrams,
+        unitLabel: unitLabel,
+        kcal: sk,
+        protein: sp,
+        carbs: sc,
+        fat: sf,
+        relevance: relevance
+      });
+    });
+
+    units.sort(function (a, b) { return b.relevance - a.relevance; });
+    var pool = units.slice(0, 16);
+    var candidates = [];
+
+    function scoreCombo(items) {
+      var tp = 0, tc = 0, tf = 0, tk = 0;
+      items.forEach(function (it) {
+        tp += it.u.protein * it.mult;
+        tc += it.u.carbs * it.mult;
+        tf += it.u.fat * it.mult;
+        tk += it.u.kcal * it.mult;
+      });
+      var errP = needP > 0 ? Math.abs(tp - needP) * 2.4 : tp * 0.4;
+      var errC = needC > 0 ? Math.abs(tc - needC) * 1.1 : Math.max(0, tc - 15) * 0.5;
+      var errF = needF > 0 ? Math.abs(tf - needF) * 2.0 : Math.max(0, tf - 8) * 1.2;
+      var overKcal = Math.max(0, tk - maxKcal);
+      var underKcal = Math.max(0, maxKcal * 0.55 - tk) * 0.08;
+      var err = errP + errC + errF + overKcal * 0.45 + underKcal;
+
+      var normDenom = Math.max(25, needP * 2.4 + needC * 1.1 + needF * 2.0);
+      var matchPct = clamp(round(100 - (err / normDenom) * 100, 0), 35, 99);
+      return {
+        items: items.map(function (it) {
+          var amt = it.u.stepGrams
+            ? (round(it.u.stepGrams * it.mult, 0) + (it.u.unitLabel.indexOf('ml') !== -1 ? 'ml' : 'g'))
+            : (it.mult + ' × ' + it.u.unitLabel);
+          return {
+            name: it.u.name,
+            amountText: amt,
+            kcal: round(it.u.kcal * it.mult, 0),
+            protein: round(it.u.protein * it.mult, 1),
+            carbs: round(it.u.carbs * it.mult, 1),
+            fat: round(it.u.fat * it.mult, 1)
+          };
+        }),
+        totals: {
+          kcal: round(tk, 0),
+          protein: round(tp, 1),
+          carbs: round(tc, 1),
+          fat: round(tf, 1)
+        },
+        matchPct: matchPct,
+        err: err,
+        keySig: items.map(function (it) { return it.u.id; }).sort().join('+')
+      };
+    }
+
+    for (var i = 0; i < pool.length; i++) {
+      for (var m1 = 1; m1 <= 3; m1++) {
+        if (pool[i].kcal * m1 <= maxKcal * 1.2) {
+          candidates.push(scoreCombo([{ u: pool[i], mult: m1 }]));
+        }
+      }
+      for (var j = i + 1; j < pool.length; j++) {
+        for (var a = 1; a <= 3; a++) {
+          for (var b = 1; b <= 3; b++) {
+            if (pool[i].kcal * a + pool[j].kcal * b <= maxKcal * 1.2) {
+              candidates.push(scoreCombo([{ u: pool[i], mult: a }, { u: pool[j], mult: b }]));
+            }
+          }
+        }
+      }
+    }
+
+    candidates.sort(function (x, y) { return x.err - y.err; });
+    var out = [];
+    var seen = {};
+    for (var k = 0; k < candidates.length && out.length < 3; k++) {
+      if (seen[candidates[k].keySig]) continue;
+      seen[candidates[k].keySig] = true;
+      out.push(candidates[k]);
+    }
+    return out;
+  }
+
+  /** #8 解析 AI 回复中的 ```fitdaily-action``` 结构化行动卡片（白名单校验） */
+  var ALLOWED_AI_ACTIONS = {
+    swap_exercise: 1,
+    add_calorie_bank: 1,
+    toggle_carb_cycle: 1,
+    set_deload: 1,
+    set_injuries: 1,
+    log_weight: 1
+  };
+
+  function sanitizeAiAction(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    var type = String(raw.type || '').trim();
+    if (!ALLOWED_AI_ACTIONS[type]) return null;
+
+    if (type === 'swap_exercise') {
+      var slot = String(raw.slot || '').trim();
+      var name = String(raw.name || '').trim();
+      if (!/^\d+-\d+$/.test(slot) || !name) return null;
+      return {
+        type: type,
+        slot: slot,
+        name: name.slice(0, 32),
+        sets: clamp(Math.round(toNum(raw.sets, 3)), 1, 10),
+        reps: String(raw.reps || '8-12').slice(0, 16),
+        rest: clamp(Math.round(toNum(raw.rest, 90)), 30, 300),
+        muscle: String(raw.muscle || '').slice(0, 24),
+        tip: String(raw.tip || '').slice(0, 80),
+        summary: '替换训练动作 [' + slot + '] → ' + name.slice(0, 32)
+      };
+    }
+
+    if (type === 'add_calorie_bank') {
+      var entryType = raw.entryType === 'save' ? 'save' : 'overeat';
+      var kcal = Math.round(clamp(toNum(raw.kcal, 0), 50, 4000));
+      if (!kcal) return null;
+      var note = String(raw.note || (entryType === 'save' ? 'AI 建议预存' : 'AI 识餐记入')).slice(0, 32);
+      return {
+        type: type,
+        entryType: entryType,
+        kcal: kcal,
+        note: note,
+        summary: (entryType === 'save' ? '热量银行预存 ' : '热量银行记入超标 +') + kcal + ' kcal（' + note + '）'
+      };
+    }
+
+    if (type === 'toggle_carb_cycle') {
+      var enabled = raw.enabled !== false;
+      var highPct = Math.round(clamp(toNum(raw.highPct, 12), 5, 25));
+      return {
+        type: type,
+        enabled: enabled,
+        highPct: highPct,
+        summary: enabled ? ('开启自动碳水循环（训练日 +' + highPct + '%）') : '关闭自动碳水循环'
+      };
+    }
+
+    if (type === 'set_deload') {
+      var active = raw.active !== false;
+      var mode = raw.mode === 'weight' ? 'weight' : 'volume';
+      var days = Math.round(clamp(toNum(raw.days, 7), 3, 14));
+      return {
+        type: type,
+        active: active,
+        mode: mode,
+        days: days,
+        summary: active ? ('开启 ' + days + ' 天减载周（' + (mode === 'weight' ? '降重 70%' : '减组数 60%') + '）') : '关闭减载周'
+      };
+    }
+
+    if (type === 'set_injuries') {
+      var zones = Array.isArray(raw.zones) ? raw.zones.filter(function (z) { return !!INJURY_ZONES[z]; }) : [];
+      var labels = zones.map(function (z) { return INJURY_ZONES[z].label; });
+      return {
+        type: type,
+        zones: zones,
+        summary: zones.length ? ('开启伤病护盾：' + labels.join('、')) : '清除伤病护盾部位'
+      };
+    }
+
+    if (type === 'log_weight') {
+      var kg = round(toNum(raw.kg, NaN), 1);
+      if (!isFinite(kg) || kg < 20 || kg > 250) return null;
+      var bf = toNum(raw.bodyFat, NaN);
+      var bodyFat = (isFinite(bf) && bf >= 3 && bf <= 60) ? round(bf, 1) : null;
+      var date = (typeof raw.date === 'string' && parseISO(raw.date)) ? raw.date : todayISO();
+      return {
+        type: type,
+        kg: kg,
+        bodyFat: bodyFat,
+        date: date,
+        summary: '记录体重 ' + date + '：' + kg + ' kg' + (bodyFat !== null ? (' · 体脂 ' + bodyFat + '%') : '')
+      };
+    }
+    return null;
+  }
+
+  function parseAiActions(mdText) {
+    var text = String(mdText == null ? '' : mdText);
+    var actions = [];
+    var cleanText = text.replace(/```fitdaily-action\s*([\s\S]*?)```/gi, function (_, body) {
+      try {
+        var parsed = JSON.parse(String(body || '').trim());
+        var list = Array.isArray(parsed) ? parsed : [parsed];
+        list.forEach(function (item) {
+          var act = sanitizeAiAction(item);
+          if (act) actions.push(act);
+        });
+      } catch (e) { /* 忽略格式错误的 JSON 块 */ }
+      return '';
+    }).replace(/\n{3,}/g, '\n\n').trim();
+
+    return { cleanText: cleanText, actions: actions };
   }
 
   /** 安全轻量 Markdown 转 HTML（先整体 HTML 转义，杜绝 XSS） */
@@ -1365,7 +2202,7 @@
   }
 
   var core = {
-    version: '1.4.0',
+    version: '1.5.0',
     ACTIVITY: ACTIVITY,
     GOALS: GOALS,
     EXPERIENCE: EXPERIENCE,
@@ -1438,7 +2275,19 @@
     calcMuscleRecovery: calcMuscleRecovery,
     evalAchievements: evalAchievements,
     buildAiContext: buildAiContext,
-    renderSafeMarkdown: renderSafeMarkdown
+    renderSafeMarkdown: renderSafeMarkdown,
+    parseRepsRange: parseRepsRange,
+    calcProgressionAdvice: calcProgressionAdvice,
+    INJURY_ZONES: INJURY_ZONES,
+    checkInjuryRisk: checkInjuryRisk,
+    suggestInjurySafeSwap: suggestInjurySafeSwap,
+    TEMPO_PRESETS: TEMPO_PRESETS,
+    calcBarbellPlates: calcBarbellPlates,
+    evalDeloadStatus: evalDeloadStatus,
+    calcWeightMovingAvg: calcWeightMovingAvg,
+    calcAdaptiveTdee: calcAdaptiveTdee,
+    solveMacroPuzzle: solveMacroPuzzle,
+    parseAiActions: parseAiActions
   };
 
   FP.core = core;

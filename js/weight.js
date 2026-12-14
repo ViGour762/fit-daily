@@ -381,6 +381,23 @@
       ctx.restore();
     }
 
+    // 7 日移动均线（记录 ≥4 条时绘制，过滤单日水分波动）
+    if (n >= 4 && typeof core.calcWeightMovingAvg === 'function') {
+      var ma = core.calcWeightMovingAvg(list, 7);
+      if (ma.length === n) {
+        ctx.save();
+        ctx.strokeStyle = '#6366f1';
+        ctx.lineWidth = 1.75;
+        if (ctx.setLineDash) ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(toX(0), toY(displayWeight(ma[0].avgKg).value));
+        for (var m = 1; m < n; m++) ctx.lineTo(toX(m), toY(displayWeight(ma[m].avgKg).value));
+        ctx.stroke();
+        if (ctx.setLineDash) ctx.setLineDash([]);
+        ctx.restore();
+      }
+    }
+
     // 折线
     ctx.save();
     ctx.strokeStyle = pal.green;
@@ -641,6 +658,49 @@
     el.textContent = parts.join(' ');
   }
 
+  function renderAdaptiveTdee() {
+    var box = $('#adaptiveTdeeBox');
+    if (!box) return;
+    var plan = FP.plan ? FP.plan() : null;
+    if (!plan || typeof core.calcAdaptiveTdee !== 'function') {
+      box.innerHTML = '';
+      return;
+    }
+    var st = state() || {};
+    var res = core.calcAdaptiveTdee(sortedWeights(), plan, { calorieBank: st.calorieBank });
+    var applied = st.adaptiveTdee && core.toNum(st.adaptiveTdee.appliedKcal, NaN);
+    var hasApplied = isFinite(applied) && applied > 0;
+
+    if (!res.ready) {
+      box.innerHTML =
+        '<div class="adaptive-tdee-card glass-inset">' +
+          '<div class="adaptive-tdee-head"><b>🔬 自适应真实 TDEE 校准</b><span class="badge">待解锁</span></div>' +
+          '<p class="diet-hint">' + esc(res.reason) + '</p>' +
+          (hasApplied ? '<div class="quick-links"><button type="button" class="btn btn-ghost btn-sm" data-tdee-act="reset">恢复公式 TDEE (' + num(plan.formulaTdee || plan.tdee) + ' kcal)</button></div>' : '') +
+        '</div>';
+      return;
+    }
+
+    var sign = res.diffKcal > 0 ? '+' : '';
+    var weeklyStr = (res.weeklyChangeKg > 0 ? '+' : '') + num(res.weeklyChangeKg, 2) + ' kg/周';
+    box.innerHTML =
+      '<div class="adaptive-tdee-card glass-inset">' +
+        '<div class="adaptive-tdee-head"><b>🔬 自适应真实 TDEE 校准</b><span class="badge">' + esc(res.confidenceLabel) + ' · ' + num(res.spanDays) + ' 天</span></div>' +
+        '<div class="adaptive-tdee-grid">' +
+          '<div class="adaptive-tdee-stat"><span>原公式 TDEE</span><b>' + num(res.formulaTdee) + ' kcal</b></div>' +
+          '<div class="adaptive-tdee-stat"><span>真实代谢推算</span><b>' + num(res.estimatedTdee) + ' kcal（' + sign + num(res.diffKcal) + '）</b></div>' +
+          '<div class="adaptive-tdee-stat"><span>校准后每日目标</span><b>' + num(res.suggestedTarget) + ' kcal</b></div>' +
+        '</div>' +
+        '<p class="diet-hint">对比前期均值 ' + esc(fmtWeight(res.earlyAvgKg)) + ' → 近期均值 ' + esc(fmtWeight(res.lateAvgKg)) +
+          '（实际变化约 ' + esc(weeklyStr) + '）反推个人真实消耗。' + (hasApplied ? ' 当前已应用：' + num(applied) + ' kcal。' : '') + '</p>' +
+        '<div class="quick-links">' +
+          '<button type="button" class="btn btn-primary btn-sm" data-tdee-act="apply" data-kcal="' + esc(String(res.estimatedTdee)) + '">' +
+            (hasApplied && Math.round(applied) === Math.round(res.estimatedTdee) ? '✓ 已应用当前校准值' : '应用真实 TDEE（' + num(res.estimatedTdee) + ' kcal）') + '</button>' +
+          (hasApplied ? '<button type="button" class="btn btn-ghost btn-sm" data-tdee-act="reset">恢复公式估算</button>' : '') +
+        '</div>' +
+      '</div>';
+  }
+
   /* ------------------------------------------------------------------ *
    * 事件处理
    * ------------------------------------------------------------------ */
@@ -811,6 +871,33 @@
       });
     }
 
+    var tdeeBox = $('#adaptiveTdeeBox');
+    if (tdeeBox) {
+      tdeeBox.addEventListener('click', function (event) {
+        var btn = event.target && event.target.closest ? event.target.closest('[data-tdee-act]') : null;
+        if (!btn) return;
+        var act = btn.getAttribute('data-tdee-act');
+        var st = state();
+        if (act === 'apply') {
+          var kcal = Math.round(core.toNum(btn.getAttribute('data-kcal'), 0));
+          if (!kcal) return;
+          st.adaptiveTdee = { appliedKcal: kcal, appliedAt: core.todayISO() };
+          if (typeof FP.invalidate === 'function') FP.invalidate();
+          FP.save();
+          if (typeof FP.renderAll === 'function') FP.renderAll();
+          else render();
+          FP.toast('已应用自适应真实 TDEE：' + kcal + ' kcal，全站热量目标已更新');
+        } else if (act === 'reset') {
+          st.adaptiveTdee = { appliedKcal: null, appliedAt: null };
+          if (typeof FP.invalidate === 'function') FP.invalidate();
+          FP.save();
+          if (typeof FP.renderAll === 'function') FP.renderAll();
+          else render();
+          FP.toast('已恢复公式估算 TDEE');
+        }
+      });
+    }
+
     var dateEl = $('#weightDate');
     if (dateEl && !dateEl.value) dateEl.value = core.todayISO();
 
@@ -858,6 +945,7 @@
 
     renderList();
     renderTip();
+    renderAdaptiveTdee();
     drawWeightChart();
     drawVolumeChart();
     renderSessionList();

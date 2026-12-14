@@ -4,7 +4,7 @@
  */
 'use strict';
 
-var CACHE_NAME = 'fitdaily-shell-v1.4.0';
+var CACHE_NAME = 'fitdaily-shell-v1.5.0';
 var PRECACHE = [
   './',
   './index.html',

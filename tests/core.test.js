@@ -412,6 +412,113 @@ test('AI 上下文脱敏摘要与安全 Markdown 防 XSS (#16)', () => {
   assert.ok(html.indexOf('<li>第一点</li>') !== -1);
 });
 
+test('RIR 自动渐进超负荷给出加重、冲刺、巩固与减载建议 (v1.5 #1)', () => {
+  const ex = { key: 'bench', name: '杠铃卧推', reps: '8-12' };
+  const easySessions = [{
+    sets: [{ key: 'bench', name: '杠铃卧推', records: [{ weightKg: 60, reps: 10, rir: 'easy' }, { weightKg: 60, reps: 10, rir: 'easy' }] }]
+  }];
+  const inc = core.calcProgressionAdvice(easySessions, ex, 'kg');
+  assert.strictEqual(inc.action, 'increase');
+  assert.strictEqual(inc.suggestedWeightKg, 62.5);
+  assert.strictEqual(inc.suggestedReps, 8);
+
+  const failSessions = [{
+    sets: [{ key: 'bench', name: '杠铃卧推', records: [{ weightKg: 60, reps: 7, rir: 'fail' }, { weightKg: 60, reps: 7, rir: 'fail' }] }]
+  }];
+  const hold = core.calcProgressionAdvice(failSessions, ex, 'kg');
+  assert.strictEqual(hold.action, 'hold');
+  assert.strictEqual(hold.suggestedWeightKg, 60);
+
+  const deloadAdv = core.calcProgressionAdvice(easySessions, ex, 'kg', { active: true, mode: 'weight' });
+  assert.strictEqual(deloadAdv.action, 'deload');
+  assert.strictEqual(deloadAdv.suggestedWeightKg, 42.5);
+});
+
+test('伤病避雷护盾能识别高风险动作并推荐安全平替 (v1.5 #2)', () => {
+  const risk = core.checkInjuryRisk({ key: 'bench', name: '杠铃卧推' }, ['shoulder']);
+  assert.strictEqual(risk.risky, true);
+  assert.strictEqual(risk.zones[0].key, 'shoulder');
+
+  const safePool = [
+    { key: 'bench', name: '杠铃卧推', group: 'chest', muscle: '胸大肌', equipment: ['gym'] },
+    { key: 'machinePress', name: '器械推胸', group: 'chest', muscle: '胸大肌', equipment: ['gym'] },
+    { key: 'fly', name: '哑铃飞鸟', group: 'chest', muscle: '胸大肌', equipment: ['gym'] }
+  ];
+  const swap = core.suggestInjurySafeSwap({ key: 'bench', name: '杠铃卧推', group: 'chest', sets: 3 }, ['shoulder'], safePool, 'gym', []);
+  assert.ok(swap && swap.key === 'machinePress', '肩伤应优先推荐器械推胸，实际：' + (swap && swap.key));
+});
+
+test('杠铃挂片计算器正确拆解单边配重与空杆情况 (v1.5 #4)', () => {
+  const p = core.calcBarbellPlates(72.5, 20);
+  assert.strictEqual(p.emptyBar, false);
+  assert.strictEqual(p.perSideKg, 26.25);
+  assert.deepStrictEqual(p.flatPlates, [25, 1.25]);
+  assert.strictEqual(p.achievedKg, 72.5);
+
+  const barOnly = core.calcBarbellPlates(20, 20);
+  assert.strictEqual(barOnly.emptyBar, true);
+  assert.strictEqual(barOnly.flatPlates.length, 0);
+});
+
+test('周期化减载周能在高负荷或多次力竭后触发预警 (v1.5 #5)', () => {
+  const today = '2026-12-14';
+  const sessions = [];
+  for (let w = 0; w < 5; w++) {
+    const d1 = core.isoDate(core.addDays(core.parseISO(today), -w * 7));
+    const d2 = core.isoDate(core.addDays(core.parseISO(today), -w * 7 - 2));
+    sessions.push({ date: d1, sets: [{ key: 'bench', records: [{ weightKg: 60, reps: 8, rir: 'fail' }] }] });
+    sessions.push({ date: d2, sets: [{ key: 'squat', records: [{ weightKg: 80, reps: 8, rir: 'fail' }] }] });
+  }
+  const warn = core.evalDeloadStatus(sessions, { active: false }, today);
+  assert.strictEqual(warn.recommendDeload, true);
+  assert.ok(warn.consecutiveWeeks >= 4);
+
+  const active = core.evalDeloadStatus(sessions, { active: true, until: '2026-12-20', mode: 'volume' }, today);
+  assert.strictEqual(active.active, true);
+  assert.strictEqual(active.daysLeft, 7);
+});
+
+test('自适应真实 TDEE 反推引擎根据体重趋势校正代谢 (v1.5 #6)', () => {
+  const base = core.calcNutrition(profile, 15);
+  assert.strictEqual(base.target, 1956);
+  // 假设连续 21 天体重稳定下降约 0.45 kg/周 → 真实 TDEE 高于公式 TDEE
+  const weights = [
+    { date: '2026-11-20', kg: 70.6 },
+    { date: '2026-11-24', kg: 70.4 },
+    { date: '2026-11-28', kg: 70.1 },
+    { date: '2026-12-03', kg: 69.8 },
+    { date: '2026-12-07', kg: 69.5 },
+    { date: '2026-12-11', kg: 69.2 }
+  ];
+  const res = core.calcAdaptiveTdee(weights, base);
+  assert.strictEqual(res.ready, true);
+  assert.ok(res.estimatedTdee > base.tdee, '体重下降快于预期时反推 TDEE 应高于公式：' + res.estimatedTdee);
+  const overridden = core.calcNutrition(profile, 15, { overrideTdee: res.estimatedTdee });
+  assert.strictEqual(overridden.adaptiveTdeeUsed, true);
+  assert.ok(overridden.target > base.target);
+});
+
+test('残余营养素凑单器能匹配高蛋白低卡缺口 (v1.5 #7)', () => {
+  const foods = [
+    { id: 'k:chicken', name: '鸡胸肉', grams: 100, portion: '100g', kcal: 133, protein: 27, carbs: 0, fat: 3 },
+    { id: 'k:rice', name: '米饭', grams: 100, portion: '100g', kcal: 116, protein: 2.6, carbs: 26, fat: 0.3 },
+    { id: 'n:egg', name: '鸡蛋', grams: null, portion: '1 个', kcal: 72, protein: 6.5, carbs: 0.5, fat: 5 }
+  ];
+  const combos = core.solveMacroPuzzle({ protein: 28, carbs: 0, fat: 3, maxKcal: 180 }, foods);
+  assert.ok(combos.length >= 1);
+  assert.ok(combos[0].totals.kcal <= 220);
+  assert.ok(combos[0].totals.protein >= 20);
+});
+
+test('AI 结构化行动卡片解析支持白名单与防畸形拦截 (v1.5 #8)', () => {
+  const md = '建议替换动作：\n```fitdaily-action\n[{"type":"swap_exercise","slot":"0-0","name":"器械推胸","sets":3,"reps":"8-12"},{"type":"unknown_bad","x":1},{"type":"log_weight","kg":68.2,"date":"2026-12-14"}]\n```';
+  const res = core.parseAiActions(md);
+  assert.strictEqual(res.cleanText, '建议替换动作：');
+  assert.strictEqual(res.actions.length, 2);
+  assert.strictEqual(res.actions[0].type, 'swap_exercise');
+  assert.strictEqual(res.actions[1].type, 'log_weight');
+});
+
 console.log('\n----------------------------------------');
 console.log('通过 ' + passed + ' 项，失败 ' + failed + ' 项');
 if (failed > 0) process.exitCode = 1;

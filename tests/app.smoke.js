@@ -454,6 +454,49 @@ check('v1.4 饮水打卡、碳水循环/热量银行、保底训练与 AI Key �
   storage.delete('fitdaily-ai-key');
 });
 
+check('v1.5 减载周降组数、自适应 TDEE 覆盖、伤病护盾与 AI 行动卡片解析', () => {
+  const baseTarget = FP.plan().target;
+  FP.state.adaptiveTdee = { appliedKcal: 2600, appliedAt: FP.core.todayISO() };
+  FP.invalidate();
+  if (FP.plan().target <= baseTarget) {
+    throw new Error('adaptiveTdee 未覆盖目标热量');
+  }
+  FP.state.adaptiveTdee = { appliedKcal: null, appliedAt: null };
+  FP.invalidate();
+
+  const stdSets = FP.program()[0].exercises[0].sets;
+  FP.state.deload = { active: true, until: '2099-12-31', mode: 'volume' };
+  FP.invalidate();
+  const deloadSets = FP.program()[0].exercises[0].sets;
+  if (deloadSets > stdSets || deloadSets < 2) {
+    throw new Error('减载周组数缩放异常：std=' + stdSets + ' deload=' + deloadSets);
+  }
+  FP.state.deload = { active: false, until: null, mode: 'volume' };
+  FP.invalidate();
+
+  FP.state.injuries = ['shoulder'];
+  FP.go('training');
+  if (getEl('trainingContent').innerHTML.indexOf('伤病避雷护盾') === -1) {
+    throw new Error('训练页未渲染伤病避雷护盾');
+  }
+  FP.state.injuries = [];
+
+  FP.go('diet');
+  if (getEl('dietContent').innerHTML.indexOf('残余营养素凑单器') === -1) {
+    throw new Error('饮食页未渲染残余营养素凑单器');
+  }
+
+  FP.go('weight');
+  if (getEl('adaptiveTdeeBox').innerHTML.indexOf('自适应真实 TDEE') === -1) {
+    throw new Error('体重页未渲染自适应 TDEE 卡片');
+  }
+
+  const parsed = FP.core.parseAiActions('说明\n```fitdaily-action\n{"type":"add_calorie_bank","entryType":"overeat","kcal":450,"note":"火锅"}\n```');
+  if (!parsed.actions.length || parsed.actions[0].kcal !== 450) {
+    throw new Error('AI 行动卡片解析失败');
+  }
+});
+
 check('dev-server safePath 拦截路径穿越、同前缀兄弟目录与畸形编码', () => {
   const devServer = require(path.join(ROOT, 'scripts', 'dev-server.js'));
   if (devServer.safePath('/index.html') !== path.join(ROOT, 'index.html')) {

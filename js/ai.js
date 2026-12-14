@@ -29,7 +29,10 @@
     inited: false,
     streaming: false,
     abortCtrl: null,
-    lastFocus: null
+    lastFocus: null,
+    pendingImage: null,
+    appliedActions: {},
+    lastUndo: null
   };
 
   function $(id) { return doc ? doc.getElementById(id) : null; }
@@ -107,6 +110,184 @@
     }).join('');
   }
 
+  function renderImagePreview() {
+    var box = $('aiImagePreview');
+    if (!box) return;
+    if (!S.pendingImage || !S.pendingImage.dataUrl) {
+      box.hidden = true;
+      box.innerHTML = '';
+      return;
+    }
+    box.hidden = false;
+    box.innerHTML =
+      '<img class="ai-img-thumb" src="' + esc(S.pendingImage.dataUrl) + '" alt="待发送图片预览" />' +
+      '<div class="ai-img-meta">' +
+        '<div><b>' + esc(S.pendingImage.name || '已选图片') + '</b> · 发送后不存本地记录</div>' +
+        '<div class="ai-img-modes">' +
+          '<button type="button" class="btn btn-soft btn-sm" data-ai-vision="meal">🍱 识餐估热量</button>' +
+          '<button type="button" class="btn btn-soft btn-sm" data-ai-vision="inbody">📄 识别体测单</button>' +
+        '</div>' +
+      '</div>' +
+      '<button type="button" class="btn btn-ghost btn-sm" id="aiImageClearBtn" aria-label="移除图片">移除</button>';
+  }
+
+  function compressImageFile(file) {
+    return new Promise(function (resolve, reject) {
+      if (!file || typeof root.FileReader !== 'function') {
+        reject(new Error('当前浏览器不支持读取图片'));
+        return;
+      }
+      var reader = new root.FileReader();
+      reader.onload = function () {
+        var rawUrl = reader.result;
+        if (typeof root.Image !== 'function' || !doc || typeof doc.createElement !== 'function') {
+          resolve(rawUrl);
+          return;
+        }
+        var img = new root.Image();
+        img.onload = function () {
+          try {
+            var maxSide = 1024;
+            var w = img.width || maxSide;
+            var h = img.height || maxSide;
+            var scale = Math.min(1, maxSide / Math.max(w, h));
+            var cw = Math.max(1, Math.round(w * scale));
+            var ch = Math.max(1, Math.round(h * scale));
+            var canvas = doc.createElement('canvas');
+            canvas.width = cw;
+            canvas.height = ch;
+            var ctx = canvas.getContext && canvas.getContext('2d');
+            if (!ctx) { resolve(rawUrl); return; }
+            ctx.drawImage(img, 0, 0, cw, ch);
+            resolve(canvas.toDataURL('image/jpeg', 0.82));
+          } catch (e) {
+            resolve(rawUrl);
+          }
+        };
+        img.onerror = function () { resolve(rawUrl); };
+        img.src = rawUrl;
+      };
+      reader.onerror = function () { reject(new Error('读取图片失败')); };
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function actionKey(msgIdx, actIdx) { return msgIdx + ':' + actIdx; }
+
+  function renderActionCardsHtml(actions, msgIdx) {
+    if (!actions || !actions.length) return '';
+    return actions.map(function (act, actIdx) {
+      var key = actionKey(msgIdx, actIdx);
+      var applied = !!S.appliedActions[key];
+      var canUndo = applied && S.lastUndo && S.lastUndo.key === key;
+      return '<div class="ai-action-card glass-inset">' +
+        '<div class="ai-action-head"><span>⚡ 可执行建议</span>' +
+          '<div class="ai-action-btns">' +
+            (applied
+              ? '<span class="badge">✓ 已应用</span>' + (canUndo ? '<button type="button" class="btn btn-ghost btn-sm" data-ai-undo="' + esc(key) + '">撤销</button>' : '')
+              : '<button type="button" class="btn btn-primary btn-sm" data-ai-apply="' + esc(msgIdx + ':' + actIdx) + '">确认应用</button>') +
+          '</div>' +
+        '</div>' +
+        '<div class="ai-action-desc">' + esc(act.summary) + '</div>' +
+      '</div>';
+    }).join('');
+  }
+
+  function applyAiAction(msgIdx, actIdx) {
+    var c = core();
+    var msg = aiState().history[msgIdx];
+    if (!msg || typeof c.parseAiActions !== 'function') return;
+    var parsed = c.parseAiActions(msg.content);
+    var act = parsed.actions[actIdx];
+    if (!act) return;
+
+    var st = state();
+    var snapshot = {
+      overrides: JSON.parse(JSON.stringify(st.overrides || {})),
+      calorieBank: JSON.parse(JSON.stringify(st.calorieBank || { entries: [] })),
+      carbCycle: JSON.parse(JSON.stringify(st.carbCycle || { enabled: false, highPct: 12 })),
+      deload: JSON.parse(JSON.stringify(st.deload || { active: false, until: null, mode: 'volume' })),
+      injuries: (st.injuries || []).slice(),
+      weights: JSON.parse(JSON.stringify(st.weights || []))
+    };
+
+    if (act.type === 'swap_exercise') {
+      if (!st.overrides || typeof st.overrides !== 'object') st.overrides = {};
+      st.overrides[act.slot] = {
+        key: act.slot + '-ai',
+        name: act.name,
+        sets: act.sets,
+        reps: act.reps,
+        rest: act.rest,
+        muscle: act.muscle || '',
+        tip: act.tip || ''
+      };
+    } else if (act.type === 'add_calorie_bank') {
+      if (!st.calorieBank || typeof st.calorieBank !== 'object') st.calorieBank = { entries: [] };
+      if (!Array.isArray(st.calorieBank.entries)) st.calorieBank.entries = [];
+      var today = c.todayISO();
+      var weekStart = c.isoDate(c.startOfWeek(c.parseISO(today)));
+      st.calorieBank.entries.push({
+        id: 'ai-' + Date.now(),
+        date: today,
+        weekStart: weekStart,
+        type: act.entryType,
+        deltaKcal: act.entryType === 'save' ? -act.kcal : act.kcal,
+        note: act.note
+      });
+    } else if (act.type === 'toggle_carb_cycle') {
+      st.carbCycle = { enabled: !!act.enabled, highPct: act.highPct };
+    } else if (act.type === 'set_deload') {
+      var until = act.active && c.isoDate && c.addDays && c.parseISO
+        ? c.isoDate(c.addDays(c.parseISO(c.todayISO()), Math.max(2, act.days - 1)))
+        : null;
+      st.deload = { active: !!act.active, until: until, mode: act.mode };
+    } else if (act.type === 'set_injuries') {
+      st.injuries = act.zones.slice();
+    } else if (act.type === 'log_weight') {
+      if (!Array.isArray(st.weights)) st.weights = [];
+      var replaced = false;
+      for (var i = 0; i < st.weights.length; i++) {
+        if (st.weights[i] && st.weights[i].date === act.date) {
+          st.weights[i].kg = act.kg;
+          if (act.bodyFat !== null) st.weights[i].bodyFat = act.bodyFat;
+          replaced = true;
+          break;
+        }
+      }
+      if (!replaced) st.weights.push({ date: act.date, kg: act.kg, bodyFat: act.bodyFat });
+      st.weights.sort(function (a, b) { return a.date < b.date ? -1 : (a.date > b.date ? 1 : 0); });
+    }
+
+    var key = actionKey(msgIdx, actIdx);
+    S.appliedActions[key] = true;
+    S.lastUndo = { key: key, snapshot: snapshot };
+    if (FP.invalidate) FP.invalidate();
+    if (FP.save) FP.save(true);
+    if (FP.renderAll) FP.renderAll();
+    else renderMessages();
+    if (FP.toast) FP.toast('已应用：' + act.summary);
+  }
+
+  function undoLastAiAction(key) {
+    if (!S.lastUndo || S.lastUndo.key !== key) return;
+    var st = state();
+    var snap = S.lastUndo.snapshot;
+    st.overrides = snap.overrides;
+    st.calorieBank = snap.calorieBank;
+    st.carbCycle = snap.carbCycle;
+    st.deload = snap.deload;
+    st.injuries = snap.injuries;
+    st.weights = snap.weights;
+    delete S.appliedActions[key];
+    S.lastUndo = null;
+    if (FP.invalidate) FP.invalidate();
+    if (FP.save) FP.save(true);
+    if (FP.renderAll) FP.renderAll();
+    else renderMessages();
+    if (FP.toast) FP.toast('已撤销上一条 AI 操作');
+  }
+
   function renderMessages() {
     var box = $('aiMessages');
     if (!box) return;
@@ -115,16 +296,28 @@
       box.innerHTML =
         '<div class="ai-empty">' +
           '<p>你好！我是你的 FitDaily AI 私人教练。填写你自己的 API Key 后即可开始对话。</p>' +
-          '<p>点击下方任意快捷问题，或输入你的训练/饮食困惑。</p>' +
+          '<p>支持动作调整、一键应用行动卡，以及上传餐盘/体测单图片识别（需视觉模型）。</p>' +
         '</div>';
       return;
     }
-    box.innerHTML = hist.map(function (msg) {
+    var c = core();
+    box.innerHTML = hist.map(function (msg, idx) {
       var isUser = msg.role === 'user';
-      var body = isUser ? ('<p>' + esc(msg.content) + '</p>') : renderMarkdown(msg.content || '思考中…');
+      var body = '';
+      var cardsHtml = '';
+      if (isUser) {
+        body = '<p>' + esc(msg.content) + '</p>';
+      } else {
+        var raw = msg.content || '思考中…';
+        var parsed = (typeof c.parseAiActions === 'function' && !(S.streaming && idx === hist.length - 1))
+          ? c.parseAiActions(raw)
+          : { cleanText: raw, actions: [] };
+        body = renderMarkdown(parsed.cleanText || (parsed.actions.length ? '已为你生成以下可执行调整：' : raw));
+        cardsHtml = renderActionCardsHtml(parsed.actions, idx);
+      }
       return '<div class="ai-msg ' + (isUser ? 'ai-msg-user' : 'ai-msg-assistant') + '">' +
         '<div class="ai-msg-role">' + (isUser ? '我' : 'AI 教练') + '</div>' +
-        '<div class="ai-msg-body">' + body + '</div>' +
+        '<div class="ai-msg-body">' + body + cardsHtml + '</div>' +
       '</div>';
     }).join('');
     box.scrollTop = box.scrollHeight;
@@ -135,6 +328,7 @@
     if (!overlay || overlay.hidden) return;
     syncOfflineUi();
     renderQuickPrompts();
+    renderImagePreview();
     renderMessages();
   }
 
@@ -237,7 +431,15 @@
     var prior = cfg.history.slice(-8).map(function (m) {
       return { role: m.role, content: m.content };
     });
-    pushHistory('user', prompt);
+    var imgToSend = S.pendingImage && S.pendingImage.dataUrl ? S.pendingImage : null;
+    var userDisplayText = imgToSend ? ('[已附图：' + (imgToSend.name || '图片') + '] ' + prompt) : prompt;
+    var apiUserContent = imgToSend
+      ? [{ type: 'text', text: prompt }, { type: 'image_url', image_url: { url: imgToSend.dataUrl } }]
+      : prompt;
+
+    S.pendingImage = null;
+    renderImagePreview();
+    pushHistory('user', userDisplayText);
     pushHistory('assistant', '');
     renderMessages();
 
@@ -245,7 +447,7 @@
     if (inputEl) inputEl.value = '';
 
     var endpoint = String(cfg.baseUrl || PRESETS.deepseek.baseUrl).replace(/\/+$/, '') + '/chat/completions';
-    var messages = [{ role: 'system', content: sysPrompt }].concat(prior).concat([{ role: 'user', content: prompt }]);
+    var messages = [{ role: 'system', content: sysPrompt }].concat(prior).concat([{ role: 'user', content: apiUserContent }]);
     var ctrl = typeof root.AbortController === 'function' ? new root.AbortController() : null;
     S.abortCtrl = ctrl;
     setStreaming(true);
@@ -355,9 +557,68 @@
       clearBtn.addEventListener('click', function () {
         if (S.streaming) stopStream();
         aiState().history = [];
+        S.appliedActions = {};
+        S.lastUndo = null;
         if (FP.save) FP.save();
         renderMessages();
         if (FP.toast) FP.toast('已清空对话记录');
+      });
+    }
+
+    var msgBox = $('aiMessages');
+    if (msgBox) {
+      msgBox.addEventListener('click', function (e) {
+        var applyBtn = e.target && e.target.closest ? e.target.closest('[data-ai-apply]') : null;
+        if (applyBtn) {
+          var parts = String(applyBtn.getAttribute('data-ai-apply') || '').split(':');
+          if (parts.length === 2) applyAiAction(Number(parts[0]), Number(parts[1]));
+          return;
+        }
+        var undoBtn = e.target && e.target.closest ? e.target.closest('[data-ai-undo]') : null;
+        if (undoBtn) {
+          undoLastAiAction(undoBtn.getAttribute('data-ai-undo'));
+        }
+      });
+    }
+
+    var imgBtn = $('aiImageBtn');
+    var imgInput = $('aiImageInput');
+    if (imgBtn && imgInput) {
+      imgBtn.addEventListener('click', function () {
+        if (imgInput.click) imgInput.click();
+      });
+      imgInput.addEventListener('change', function () {
+        var file = imgInput.files && imgInput.files[0];
+        if (!file) return;
+        compressImageFile(file).then(function (dataUrl) {
+          S.pendingImage = { name: file.name || 'image.jpg', dataUrl: dataUrl };
+          renderImagePreview();
+          if (FP.toast) FP.toast('已选图片，可直接点「识餐估热量」或「识别体测单」发送');
+        }, function (err) {
+          if (FP.toast) FP.toast((err && err.message) || '图片读取失败', true);
+        });
+        imgInput.value = '';
+      });
+    }
+
+    var imgPreview = $('aiImagePreview');
+    if (imgPreview) {
+      imgPreview.addEventListener('click', function (e) {
+        var clr = e.target && e.target.closest ? e.target.closest('#aiImageClearBtn') : null;
+        if (clr) {
+          S.pendingImage = null;
+          renderImagePreview();
+          return;
+        }
+        var vis = e.target && e.target.closest ? e.target.closest('[data-ai-vision]') : null;
+        if (vis) {
+          var mode = vis.getAttribute('data-ai-vision');
+          if (mode === 'meal') {
+            sendPrompt('请识别图中的食物并估算总热量和三大营养素，并在回答末尾附带一个 add_calorie_bank 卡片帮我记入热量银行。');
+          } else {
+            sendPrompt('请识别图中的体测单数据（体重 kg 与体脂率 %），并在回答末尾附带一个 log_weight 卡片帮我录入体重记录。');
+          }
+        }
       });
     }
 

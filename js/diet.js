@@ -27,6 +27,8 @@
 
   // 计算器的临时输入/选择（不进 localStorage，重绘后保留）
   var calcState = { foodId: '', grams: 100 };
+  var puzzleState = { protein: 30, carbs: 25, fat: 5, maxKcal: 280 };
+  var puzzleCache = [];
   var bound = false;
   var lastSyncedDiet = null; // 用于饮食偏好切换时同步蛋白质来源默认值
 
@@ -615,8 +617,55 @@
     node.innerHTML =
       dietCardHTML(effectivePlan, mp, meals, sources, selected, todayNut) +
       calorieBankHTML(todayNut) +
+      macroPuzzleHTML(todayNut) +
       suggestionsHTML(plan) +
       shoppingHTML(plan, mp, selected.source);
+  }
+
+  function puzzleResultsHTML() {
+    if (!FP.core || typeof FP.core.solveMacroPuzzle !== 'function') return '';
+    var list = FP.core.solveMacroPuzzle(puzzleState, allFoods());
+    puzzleCache = list;
+    if (!list.length) {
+      return '<p class="diet-hint">当前缺口下暂无合适搭配，可适当放宽热量上限或减少目标蛋白/碳水。</p>';
+    }
+    return '<div class="puzzle-grid">' + list.map(function (combo, idx) {
+      var itemsHtml = combo.items.map(function (it) {
+        return '<li><b>' + esc(it.name) + '</b> ' + esc(it.amountText) +
+          ' <small>(' + it.kcal + 'kcal · P' + it.protein + 'g)</small></li>';
+      }).join('');
+      return '<div class="puzzle-card glass-inset">' +
+        '<div class="puzzle-head"><b>方案 ' + (idx + 1) + '</b><span class="badge">匹配 ' + combo.matchPct + '%</span></div>' +
+        '<ul class="puzzle-items">' + itemsHtml + '</ul>' +
+        '<div class="puzzle-totals">合计 ' + combo.totals.kcal + ' kcal · 蛋白 ' + combo.totals.protein + 'g · 碳水 ' +
+          combo.totals.carbs + 'g · 脂肪 ' + combo.totals.fat + 'g</div>' +
+        '<button type="button" class="btn btn-ghost btn-sm" data-action="copyPuzzle" data-idx="' + idx + '">复制搭配</button>' +
+      '</div>';
+    }).join('') + '</div>';
+  }
+
+  function macroPuzzleHTML(todayNut) {
+    return '<div class="panel">' +
+      '<div class="shop-head">' +
+        '<h2 class="panel-title">🧩 残余营养素凑单器</h2>' +
+        '<div class="puzzle-presets">' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-action="puzzlePreset" data-p="30" data-c="10" data-f="5" data-k="220">补蛋白(30g/220kcal)</button>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-action="puzzlePreset" data-p="25" data-c="40" data-f="8" data-k="340">练后加餐</button>' +
+          '<button type="button" class="btn btn-ghost btn-sm" data-action="puzzlePreset" data-p="20" data-c="0" data-f="5" data-k="150">睡前夜宵</button>' +
+        '</div>' +
+      '</div>' +
+      '<p class="diet-hint">晚上发现还差蛋白或碳水、但热量余额不多？输入剩余缺口，从本机食物库（含自定义食材）自动拼出最佳补救搭配。</p>' +
+      '<form class="puzzle-form" data-role="puzzleForm">' +
+        '<div class="form-row">' +
+          '<label class="field"><span class="field-label">还差蛋白 (g)</span><input type="number" data-field="pProtein" min="0" max="200" step="1" value="' + esc(String(puzzleState.protein)) + '" /></label>' +
+          '<label class="field"><span class="field-label">还差碳水 (g)</span><input type="number" data-field="pCarbs" min="0" max="300" step="1" value="' + esc(String(puzzleState.carbs)) + '" /></label>' +
+          '<label class="field"><span class="field-label">还差脂肪 (g)</span><input type="number" data-field="pFat" min="0" max="150" step="1" value="' + esc(String(puzzleState.fat)) + '" /></label>' +
+          '<label class="field"><span class="field-label">热量上限 (kcal)</span><input type="number" data-field="pKcal" min="50" max="2500" step="10" value="' + esc(String(puzzleState.maxKcal)) + '" /></label>' +
+        '</div>' +
+        '<div class="form-actions"><button type="submit" class="btn btn-primary btn-sm">自动凑单推荐</button></div>' +
+      '</form>' +
+      '<div id="macroPuzzleResult">' + puzzleResultsHTML() + '</div>' +
+    '</div>';
   }
 
   function carbCycleBarHTML(todayNut) {
@@ -1224,13 +1273,29 @@
         else renderDiet();
         FP.toast('已重置本周热量银行');
       }
+    } else if (action === 'puzzlePreset') {
+      puzzleState.protein = toNum(btn.getAttribute('data-p'), 30);
+      puzzleState.carbs = toNum(btn.getAttribute('data-c'), 20);
+      puzzleState.fat = toNum(btn.getAttribute('data-f'), 5);
+      puzzleState.maxKcal = toNum(btn.getAttribute('data-k'), 250);
+      renderDiet();
+    } else if (action === 'copyPuzzle') {
+      var pIdx = Math.round(toNum(btn.getAttribute('data-idx'), -1));
+      var item = puzzleCache[pIdx];
+      if (!item) return;
+      var txt = 'FitDaily 补餐搭配（' + item.totals.kcal + ' kcal · P ' + item.totals.protein + 'g / C ' + item.totals.carbs + 'g / F ' + item.totals.fat + 'g）：\n' +
+        item.items.map(function (it) { return '- ' + it.name + ' ' + it.amountText; }).join('\n');
+      Promise.resolve(FP.util.copy(txt)).then(function (ok) {
+        FP.toast(ok ? '已复制补餐搭配到剪贴板' : '复制失败，请手动选中', !ok);
+      });
     }
   }
 
   function onDietSubmit(event) {
     var form = event.target && event.target.closest ? event.target.closest('[data-role]') : null;
     if (!form) return;
-    if (form.getAttribute('data-role') === 'bankOvereatForm') {
+    var role = form.getAttribute('data-role');
+    if (role === 'bankOvereatForm') {
       event.preventDefault();
       var input = form.querySelector('[data-field="overeatKcal"]');
       var kcal = Math.round(toNum(input && input.value, 0));
@@ -1240,6 +1305,15 @@
       }
       addBankEntry('overeat', kcal, '自定义超标');
       FP.toast('已记录超标 +' + kcal + ' kcal，将自动摊销');
+    } else if (role === 'puzzleForm') {
+      event.preventDefault();
+      puzzleState.protein = readNumberField(form, 'pProtein', 200);
+      puzzleState.carbs = readNumberField(form, 'pCarbs', 300);
+      puzzleState.fat = readNumberField(form, 'pFat', 150);
+      puzzleState.maxKcal = Math.max(50, readNumberField(form, 'pKcal', 2500));
+      var resEl = $('#macroPuzzleResult');
+      if (resEl) resEl.innerHTML = puzzleResultsHTML();
+      else renderDiet();
     }
   }
 

@@ -2833,12 +2833,359 @@ html[data-theme="dark"] .recovery-chip.mg-fatigued { color: #fca5a5; }
   color: var(--vw-text-3);
 }
 
+/* ============================================================
+   v1.5 新增组件样式（RIR 渐进 / 伤病护盾 / 语音节拍 / 杠铃挂片 / 减载周 / 自适应 TDEE / 凑单 / AI 行动与识图）
+   ============================================================ */
+
+/* 1. RIR 体感反馈与渐进建议 */
+.session-coach-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin-top: 0.35rem;
+}
+
+.tempo-phase {
+  margin-left: auto;
+  padding: 0.2rem 0.65rem;
+  border-radius: var(--vw-pill);
+  background: var(--vw-grad);
+  color: #fff;
+  font-size: 0.76rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.session-advice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  margin: 0.5rem 0 0;
+  padding: 0.55rem 0.75rem;
+  border: 1px solid rgba(99, 102, 241, 0.28);
+  border-radius: var(--vw-r-sm);
+  background: var(--vw-grad-soft);
+  font-size: 0.78rem;
+  color: var(--vw-text);
+}
+
+.session-advice-text {
+  flex: 1 1 12rem;
+  line-height: 1.45;
+}
+
+.session-rir-row {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  padding-top: 0.25rem;
+}
+
+.rir-btn {
+  font-size: 0.76rem;
+  padding: 0.32rem 0.65rem;
+}
+
+/* 2. 杠铃挂片可视化 */
+.session-plate-panel {
+  margin-top: 0.55rem;
+  padding: 0.7rem 0.8rem;
+}
+
+.plate-bar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+  margin-bottom: 0.55rem;
+}
+
+.plate-visual {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.25rem;
+  padding: 0.5rem 0.25rem;
+  overflow-x: auto;
+}
+
+.plate-sleeve {
+  display: flex;
+  align-items: center;
+  gap: 0.16rem;
+}
+
+.plate-left {
+  flex-direction: row-reverse;
+}
+
+.plate-right {
+  flex-direction: row;
+}
+
+.plate-bar-shaft {
+  padding: 0.22rem 0.8rem;
+  border-radius: var(--vw-pill);
+  background: rgba(148, 163, 184, 0.32);
+  border: 1px solid var(--vw-line);
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--vw-text);
+  white-space: nowrap;
+}
+
+.plate-disc {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 1.35rem;
+  padding: 0 0.22rem;
+  border-radius: 0.25rem;
+  color: #fff;
+  font-size: 0.65rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.plate-25 { height: 2.7rem; background: #ef4444; }
+.plate-20 { height: 2.5rem; background: #3b82f6; }
+.plate-15 { height: 2.25rem; background: #f59e0b; }
+.plate-10 { height: 2rem; background: #10b981; }
+.plate-5 { height: 1.7rem; background: #6366f1; }
+.plate-2_5 { height: 1.45rem; background: #64748b; }
+.plate-1_25 { height: 1.25rem; background: #94a3b8; }
+
+.plate-summary {
+  margin: 0.35rem 0 0;
+  font-size: 0.78rem;
+  color: var(--vw-text-2);
+  text-align: center;
+}
+
+/* 3. 伤病避雷护盾 & 减载周 */
+.injury-card,
+.deload-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+}
+
+.deload-banner {
+  border-color: rgba(245, 158, 11, 0.35);
+}
+
+.deload-banner-active {
+  border-color: rgba(16, 185, 129, 0.38);
+  background: var(--vw-grad-soft);
+}
+
+.deload-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.injury-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.injury-chip {
+  cursor: pointer;
+}
+
+.injury-chip.active {
+  border-color: rgba(239, 68, 68, 0.45);
+  background: rgba(239, 68, 68, 0.14);
+  color: #dc2626;
+  font-weight: 700;
+}
+
+.injury-tag {
+  display: inline-block;
+  margin-left: 0.4rem;
+  padding: 0.1rem 0.45rem;
+  border-radius: var(--vw-pill);
+  background: rgba(239, 68, 68, 0.14);
+  color: #dc2626;
+  font-size: 0.72rem;
+  font-weight: 700;
+  vertical-align: middle;
+}
+
+/* 4. 自适应真实 TDEE 校准 */
+.adaptive-tdee-box {
+  margin-top: 0.85rem;
+}
+
+.adaptive-tdee-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.6rem;
+  padding: 0.85rem 0.95rem;
+}
+
+.adaptive-tdee-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.45rem;
+}
+
+.adaptive-tdee-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+
+.adaptive-tdee-stat {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  padding: 0.55rem 0.7rem;
+  border: 1px solid var(--vw-line);
+  border-radius: var(--vw-r-sm);
+  background: var(--vw-surface);
+}
+
+.adaptive-tdee-stat span {
+  font-size: 0.72rem;
+  color: var(--vw-text-3);
+}
+
+.adaptive-tdee-stat b {
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: var(--vw-text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 5. 残余营养素凑单器 */
+.puzzle-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.puzzle-form {
+  margin-top: 0.65rem;
+}
+
+.puzzle-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(13.5rem, 1fr));
+  gap: 0.7rem;
+  margin-top: 0.8rem;
+}
+
+.puzzle-card {
+  display: flex;
+  flex-direction: column;
+  gap: 0.45rem;
+  padding: 0.8rem;
+}
+
+.puzzle-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+
+.puzzle-items {
+  margin: 0;
+  padding-left: 1.05rem;
+  font-size: 0.82rem;
+  line-height: 1.5;
+  color: var(--vw-text-2);
+}
+
+.puzzle-totals {
+  margin-top: auto;
+  font-size: 0.74rem;
+  color: var(--vw-text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+/* 6. AI 行动卡片 & 多模态识图预览 */
+.ai-action-card {
+  margin-top: 0.55rem;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid rgba(99, 102, 241, 0.28);
+}
+
+.ai-action-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.4rem;
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--vw-accent-ink);
+}
+
+.ai-action-desc {
+  margin-top: 0.3rem;
+  font-size: 0.8rem;
+  color: var(--vw-text);
+}
+
+.ai-action-btns {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+}
+
+.ai-img-preview {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  padding: 0.55rem 0.7rem;
+}
+
+.ai-img-thumb {
+  width: 3.4rem;
+  height: 3.4rem;
+  object-fit: cover;
+  border-radius: 0.45rem;
+  flex-shrink: 0;
+  border: 1px solid var(--vw-line);
+}
+
+.ai-img-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  font-size: 0.74rem;
+  color: var(--vw-text-2);
+}
+
+.ai-img-modes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
 @media (max-width: 34rem) {
   .recovery-body-grid {
     grid-template-columns: 1fr;
   }
 
-  .bank-grid {
+  .bank-grid,
+  .adaptive-tdee-grid {
     grid-template-columns: 1fr;
   }
 
