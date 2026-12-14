@@ -794,6 +794,10 @@
           '<button type="button" class="btn btn-ghost btn-sm" data-action="bankSave" data-kcal="150">存 150 kcal</button>' +
           '<button type="button" class="btn btn-ghost btn-sm" data-action="bankSave" data-kcal="200">存 200 kcal</button>' +
           '<button type="button" class="btn btn-ghost btn-sm" data-action="bankSave" data-kcal="300">存 300 kcal</button>' +
+          '<form class="bank-form" data-role="bankSaveForm">' +
+            '<input type="number" data-field="saveKcal" min="10" max="1500" step="10" placeholder="自定义 kcal" inputmode="numeric" />' +
+            '<button type="submit" class="btn btn-soft btn-sm">存入</button>' +
+          '</form>' +
         '</div>' +
         (b.savedCreditKcal > 0
           ? ('<div class="bank-action-group">' +
@@ -1434,6 +1438,16 @@
       }
       addBankEntry('overeat', kcal, '自定义超标');
       FP.toast('已记录超标 +' + kcal + ' kcal，将自动摊销');
+    } else if (role === 'bankSaveForm') {
+      event.preventDefault();
+      var svInput = form.querySelector('[data-field="saveKcal"]');
+      var svKcal = Math.round(toNum(svInput && svInput.value, 0));
+      if (!isFinite(svKcal) || svKcal < 10 || svKcal > 1500) {
+        FP.toast('请输入 10–1500 kcal 之间的预存数值', true);
+        return;
+      }
+      addBankEntry('save', -svKcal, '自定义预存额度');
+      FP.toast('已自定义存入 ' + svKcal + ' kcal 到本周聚餐额度');
     } else if (role === 'bankSpendForm') {
       event.preventDefault();
       var tnSp = getTodayNutrition();
